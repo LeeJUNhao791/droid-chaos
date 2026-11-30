@@ -123,7 +123,7 @@ class McpStdioRoundTripTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(res_ok.is_error, res_ok.content)
             self.assertEqual(res_ok.structured_content["exit_code"], 0)
-            self.assertEqual(res_ok.structured_content["report"]["scenario_id"], "upgrade-and-airgap-v1")
+            self.assertEqual(res_ok.structured_content["report"]["scenario_id"], "synthetic-upgrade-and-airgap-v1")
 
             res_missing = await client.call_tool(
                 "droid_chaos_validate_scenario",
