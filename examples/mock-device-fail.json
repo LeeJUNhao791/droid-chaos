@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "fixture_kind": "synthetic_mock_device",
+  "serial": "mock-pixel-8-api34-leak",
+  "description": "SYNTHETIC FAIL FIXTURE simulating an airgap connectivity leak (airplane_mode_on=1 while WIFI stays CONNECTED/VALIDATED) for offline MockAdbTransport testing only.",
+  "device_state": "device",
+  "default_response": {
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "latency_ms": 10
+  },
+  "command_rules": [
+    {
+      "match_args": ["install", "-r", "synthetic/candidate-v2.apk"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Performing Streamed Install\nSuccess",
+          "stderr": "",
+          "latency_ms": 400
+        }
+      ]
+    },
+    {
+      "match_args": ["install", "-r", "synthetic/baseline-v1.apk"],
+      "responses": [
+        {
+          "returncode": 1,
+          "stdout": "",
+          "stderr": "Failure [INSTALL_FAILED_VERSION_DOWNGRADE: version 1 < 2]",
+          "latency_ms": 170
+        }
+      ]
+    },
+    {
+      "match_args": ["shell", "dumpsys", "package", "io.github.leejunhao791.deliverydemo.upgrade"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "    versionCode=2 minSdk=23 targetSdk=34",
+          "stderr": "",
+          "latency_ms": 35
+        }
+      ]
+    },
+    {
+      "match_prefix": ["shell", "am", "start", "-W", "-n"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Status: ok\nActivity: io.github.leejunhao791.deliverydemo.upgrade/.UpgradeActivity\nTotalTime: 190",
+          "stderr": "",
+          "latency_ms": 195
+        }
+      ]
+    },
+    {
+      "match_args": ["shell", "cmd", "connectivity", "airplane-mode", "enable"],
+      "responses": [
+        {"returncode": 0, "stdout": "", "stderr": "", "latency_ms": 55}
+      ]
+    },
+    {
+      "match_args": ["shell", "settings", "get", "global", "airplane_mode_on"],
+      "responses": [
+        {"returncode": 0, "stdout": "1", "stderr": "", "latency_ms": 15}
+      ]
+    },
+    {
+      "match_args": ["shell", "dumpsys", "connectivity"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Active default network: 101\nNetworkAgentInfo{network{101} type: WIFI[] state: CONNECTED/CONNECTED VALIDATED}",
+          "stderr": "",
+          "latency_ms": 35
+        }
+      ]
+    }
+  ]
+}

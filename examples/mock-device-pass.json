@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "fixture_kind": "synthetic_mock_device",
+  "serial": "mock-pixel-8-api34",
+  "description": "SYNTHETIC PASS FIXTURE for offline MockAdbTransport simulation only. Does NOT represent physical Android hardware evidence.",
+  "device_state": "device",
+  "default_response": {
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "latency_ms": 10
+  },
+  "command_rules": [
+    {
+      "match_args": ["install", "-r", "synthetic/candidate-v2.apk"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Performing Streamed Install\nSuccess",
+          "stderr": "",
+          "latency_ms": 420
+        }
+      ]
+    },
+    {
+      "match_args": ["install", "-r", "synthetic/baseline-v1.apk"],
+      "responses": [
+        {
+          "returncode": 1,
+          "stdout": "",
+          "stderr": "adb: failed to install synthetic/baseline-v1.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Package versionCode 1 < 2]",
+          "latency_ms": 180
+        }
+      ]
+    },
+    {
+      "match_args": ["shell", "dumpsys", "package", "io.github.leejunhao791.deliverydemo.upgrade"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Packages:\n  Package [io.github.leejunhao791.deliverydemo.upgrade]\n    versionCode=2 minSdk=23 targetSdk=34",
+          "stderr": "",
+          "latency_ms": 40
+        }
+      ]
+    },
+    {
+      "match_prefix": ["shell", "am", "start", "-W", "-n"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Starting: Intent { cmp=io.github.leejunhao791.deliverydemo.upgrade/.UpgradeActivity }\nStatus: ok\nActivity: io.github.leejunhao791.deliverydemo.upgrade/.UpgradeActivity\nTotalTime: 185",
+          "stderr": "",
+          "latency_ms": 190
+        },
+        {
+          "returncode": 0,
+          "stdout": "Starting: Intent { cmp=io.github.leejunhao791.deliverydemo.upgrade/.UpgradeActivity }\nStatus: ok\nActivity: io.github.leejunhao791.deliverydemo.upgrade/.UpgradeActivity\nTotalTime: 240",
+          "stderr": "",
+          "latency_ms": 245
+        }
+      ]
+    },
+    {
+      "match_args": ["shell", "cmd", "connectivity", "airplane-mode", "enable"],
+      "responses": [
+        {"returncode": 0, "stdout": "", "stderr": "", "latency_ms": 60}
+      ]
+    },
+    {
+      "match_args": ["shell", "cmd", "connectivity", "airplane-mode", "disable"],
+      "responses": [
+        {"returncode": 0, "stdout": "", "stderr": "", "latency_ms": 60}
+      ]
+    },
+    {
+      "match_args": ["shell", "settings", "get", "global", "airplane_mode_on"],
+      "responses": [
+        {"returncode": 0, "stdout": "1", "stderr": "", "latency_ms": 15},
+        {"returncode": 0, "stdout": "0", "stderr": "", "latency_ms": 15}
+      ]
+    },
+    {
+      "match_args": ["shell", "dumpsys", "connectivity"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "Active default network: none\nCurrent Networks: (none)",
+          "stderr": "",
+          "latency_ms": 35
+        },
+        {
+          "returncode": 0,
+          "stdout": "Active default network: 101\nNetworkAgentInfo{network{101} type: WIFI[] state: CONNECTED/CONNECTED VALIDATED}",
+          "stderr": "",
+          "latency_ms": 35
+        }
+      ]
+    },
+    {
+      "match_prefix": ["shell", "am", "send-trim-memory"],
+      "responses": [
+        {"returncode": 0, "stdout": "", "stderr": "", "latency_ms": 25}
+      ]
+    },
+    {
+      "match_prefix": ["shell", "am", "force-stop"],
+      "responses": [
+        {"returncode": 0, "stdout": "", "stderr": "", "latency_ms": 30}
+      ]
+    },
+    {
+      "match_args": ["shell", "logcat", "-d", "-t", "200"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "01-01 12:00:00.100 I/UpgradeActivity( 2100): healthy heartbeat",
+          "stderr": "",
+          "latency_ms": 20
+        }
+      ]
+    },
+    {
+      "match_prefix": ["shell", "logcat", "-d", "-v", "time"],
+      "responses": [
+        {
+          "returncode": 0,
+          "stdout": "01-01 12:00:01.000 I/UpgradeActivity: reconnecting after airgap",
+          "stderr": "",
+          "latency_ms": 40
+        },
+        {
+          "returncode": 0,
+          "stdout": "01-01 12:00:01.000 I/UpgradeActivity: reconnecting after airgap\n01-01 12:00:01.330 I/UpgradeActivity: Recovered session after chaos",
+          "stderr": "",
+          "latency_ms": 40
+        }
+      ]
+    }
+  ]
+}

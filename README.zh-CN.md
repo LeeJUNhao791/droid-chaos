@@ -1,0 +1,82 @@
+# droid-chaos
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+[![CI](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/droid-chaos?include_prereleases)](https://github.com/LeeJUNhao791/droid-chaos/releases)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+基于 Python 3.11+ 标准库构建的确定性 Android 混沌注入、断网隔离（Airgap）、APK 升级与降级拒绝校验、以及 Logcat 恢复时延验证工具。
+
+![droid-chaos 流程概览：严格场景校验、真机 ADB 与离线模拟边界、11 步混沌与升级时间线、以及防覆盖报告输出](docs/assets/droid-chaos-demo.svg)
+
+## 快速开始
+
+核心命令行与单元测试**完全仅依赖 Python 3.11+ 标准库**，无需安装第三方包。真机执行模式需要在 `PATH` 中提供 Android `adb`（或通过 `--adb` 指定）。
+
+```sh
+# 1. 严格校验 JSON v1 场景（不连接设备，不写任何文件）
+python -m droid_chaos validate examples/upgrade-and-airgap.json
+
+# 2. 运行离线确定性模拟（合成通过夹具 -> 退出码 0）
+python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
+
+# 3. 运行离线确定性模拟（合成断网泄漏夹具 -> 退出码 1）
+python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
+
+# 4. 连接真机或模拟器 ADB 运行（需替换为本地真实 APK 与场景）
+python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
+
+# 5. 运行标准库单元测试套件
+python -m unittest discover -s tests -v
+```
+
+`--out` 目标目录**必须尚不存在**（即使空目录也会被拒绝，返回退出码 `2` 与 `E_OUTPUT_EXISTS`），且其父目录必须存在。每次执行会在新目录中生成可复现的 `report.json` 与零脚本静态自包含 `report.html`。
+
+## Scenario v1 与支持的 9 类动作
+
+场景文件遵循 [docs/design/contract.md](docs/design/contract.md) 定义的严格有界 JSON v1 规范（无 BOM 的 UTF-8、`<= 1 MiB`、最大容器深度 `32`、`1..64` 个步骤、拒绝重复键与 `NaN`/`Infinity`、未知字段一律以 `E_SCHEMA` 拒绝）。
+
+| 动作 (`action`) | 用途 | 核心校验逻辑 |
+| --- | --- | --- |
+| `apk_upgrade` | 安装候选 APK（`install [-r] [-t]`） | 校验退出码 `0`、`"Success"` 输出、可选 `versionCode` 校验及 `INSTALL_FAILED_*` 诊断 |
+| `apk_downgrade_expect_reject` | 尝试降级安装旧版 APK（`install -r`） | 若意外允许降级或报错码不符则失败；可选校验版本号未被降级 |
+| `launch_activity` | 启动目标 Activity（`am start [-W] [-S] -n`） | 校验 `"Status: ok"`、可选 `max_launch_ms` 上限及 logcat 异常扫描 |
+| `airgap_enable` | 开启飞行模式（`cmd connectivity` / `settings put`） | 记录命令退出状态及可选稳定等待 `settle_ms` |
+| `airgap_disable` | 关闭飞行模式 | 记录命令退出状态及可选稳定等待 `settle_ms` |
+| `assert_airgap` | 探测 `settings get global airplane_mode_on` 与 `dumpsys connectivity` | 若飞行模式未生效或仍存在 `CONNECTED`/`VALIDATED` 网络传输，判定 `airgap_leak_active_network` |
+| `trim_memory` | 下发 `am send-trim-memory <pkg> <level>` | 校验标准 `ComponentCallbacks2` 级别并检查 logcat 异常 |
+| `process_kill` | 终止应用进程（`am force-stop` / `am kill` / `am crash`） | 校验命令执行结果并可选扫描 logcat |
+| `logcat_wait` | 轮询 `logcat -d -v time` 等待恢复日志 | 支持子串/正则匹配与 `max_recovery_ms` 约束，发现 Crash/ANR/LMK 立即失败 |
+
+## 退出码与稳定错误码
+
+| 退出码 | 含义 | 输出 |
+| --- | --- | --- |
+| `0` | `validate` 通过，或所有混沌步骤与恢复预算均通过 | `stdout` 输出 JSON 摘要 |
+| `1` | 混沌、断网隔离、升级/降级、logcat 异常或恢复时延断言失败 | `stdout` 输出 JSON 摘要，并写出 `report.json` 与 `report.html` |
+| `2` | 参数错误、JSON/Schema/限制超限、缺少 `adb`、设备离线、APK 缺失或 `--out` 已存在 | `stderr` 输出 JSON `{"error": {"code", "message", "location"}}` |
+
+稳定错误码：`E_ARGUMENT`、`E_JSON`、`E_LIMIT`、`E_SCHEMA`、`E_IO`、`E_OUTPUT_EXISTS`、`E_ADB_MISSING`、`E_ADB_UNAVAILABLE`。
+
+## 适用范围与证据诚实性
+
+`droid-chaos` 通过 `execution_mode` 严格区分执行证据边界：
+
+- **`mock_simulation`（`MockAdbTransport`）：** 使用虚拟时钟（`timing_source="simulated_clock"`）针对合成夹具（`examples/mock-device-pass.json`、`examples/mock-device-fail.json`）离线运行。报告中 `"is_real_device_evidence"` 恒为 `false`，且 `report.html` 顶部会醒目展示 **`MOCK SIMULATION — NOT REAL DEVICE PROOF`** 横幅。**模拟运行绝不能作为真机表现证明。**
+- **`real_adb`（`SubprocessAdbTransport`）：** 使用 `shell=False` 和显式超时向已连接的真机或模拟器下发 `adb -s <serial>` 命令（`timing_source="wall_clock"`）。工具仅检验观测到的 ADB 输出、网络状态转储与有限窗口 logcat，不代替硬件射频隔离认证或线上发布准出结论。
+
+## 可选只读 MCP 适配器
+
+仓库提供可选的本地 stdio MCP 服务（`server.py`），供 Agent 工作流调用（详见 [SKILL.md](SKILL.md)）。仅启用 MCP 服务时需要安装 `requirements-mcp.txt`（`mcp==2.3.0`）：
+
+```sh
+python -m pip install -r requirements-mcp.txt
+python -B server.py
+```
+
+出于安全隔离，`server.py` **仅**暴露只读工具 `droid_chaos_validate_scenario`（`read_only_hint=true`、`destructive_hint=false`、`open_world_hint=false`）。设备控制、开关飞行模式、杀进程和安装 APK 等变更动作均刻意不开放给 MCP。
+
+## 参与贡献与许可证
+
+详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CHANGELOG.md](CHANGELOG.md) 与 [docs/design/contract.md](docs/design/contract.md)。本项目基于 [MIT 许可证](LICENSE)开源。

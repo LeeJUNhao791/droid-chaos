@@ -1,0 +1,15 @@
+# Changelog
+
+## Unreleased
+
+## v0.1.0-preview.1 - 2026-11-30
+
+Initial open-source preview baseline for `droid-chaos`.
+
+- Add strict JSON v1 scenario loader and validator (`droid_chaos/scenario.py`) with bounded input size (1 MiB), depth (32), step count (64), strict UTF-8 without BOM, duplicate-key and non-finite rejection, Android package/activity validation, and 9 explicit actions (`airgap_enable`, `airgap_disable`, `assert_airgap`, `process_kill`, `trim_memory`, `apk_upgrade`, `apk_downgrade_expect_reject`, `launch_activity`, `logcat_wait`).
+- Add decoupled `AdbTransport` protocol (`droid_chaos/transport.py`) separating `SubprocessAdbTransport` (`shell=False`, explicit timeouts, safe serial/APK validation, `execution_mode="real_adb"`) from `MockAdbTransport` (deterministic virtual clock, `execution_mode="mock_simulation"`).
+- Add deterministic scenario executor (`droid_chaos/runner.py`) capturing per-step latency, command exit status, airgap isolation via `settings get global airplane_mode_on` and `dumpsys connectivity`, package-scoped Crash/ANR/LMK detection in logcat, APK upgrade/downgrade-rejection diagnostics, and disruption-to-recovery timing.
+- Add static report generator (`droid_chaos/report.py`) producing `report.json` and CSP-hardened, zero-script `report.html` inside a new `--out` directory (refusing existing directories with exit `2`) and prominently displaying `MOCK SIMULATION — NOT REAL DEVICE PROOF` for mock runs.
+- Add Python 3.11+ standard-library CLI (`python -m droid_chaos validate|run`) with stable exit codes (`0` pass, `1` assertion fail, `2` operational/schema/ADB/output error).
+- Add optional, decoupled read-only MCP stdio adapter (`server.py`, `requirements-mcp.txt` pinning `mcp==2.3.0`, `SKILL.md`) exposing only `droid_chaos_validate_scenario`.
+- Add synthetic examples (`examples/upgrade-and-airgap.json`, `examples/mock-device-pass.json`, `examples/mock-device-fail.json`), design specification (`docs/design/contract.md`), hero architecture SVG (`docs/assets/droid-chaos-demo.svg`), and bilingual documentation.

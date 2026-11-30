@@ -1,0 +1,89 @@
+# droid-chaos v1 Design & Contract Specification
+
+Status: `v0.1.0-preview.1` baseline contract.
+
+## 1. Core Guarantees & Evidence Honesty
+
+- **Standard-library core:** `droid_chaos/` requires only Python 3.11+ standard library modules.
+- **Explicit transport separation:**
+  - `SubprocessAdbTransport` records `"execution_mode": "real_adb"`, `"timing_source": "wall_clock"`, and `"is_real_device_evidence": true`.
+  - `MockAdbTransport` records `"execution_mode": "mock_simulation"`, `"timing_source": "simulated_clock"`, and `"is_real_device_evidence": false`.
+  - Mock runs always emit `"MOCK SIMULATION — NOT REAL DEVICE PROOF"` in `report.json` (`honesty_banner`) and as a prominent alert banner in `report.html`.
+- **No-overwrite output rule:** `--out <new_dir>` MUST NOT already exist (including empty directories or symlinks) and its parent directory MUST exist. Reports are rendered in memory before exclusively creating `<new_dir>` and opening `report.json` and `report.html` with `open(..., "x")`.
+- **Safe ADB subprocess invocation:** `SubprocessAdbTransport` always passes explicit argument tuples with `shell=False` and `stdin=subprocess.DEVNULL`, validates device serials and APK paths against leading-dash flag injection and NUL bytes, and enforces explicit per-command timeouts.
+
+## 2. Input Limits & Strict JSON Profile
+
+All scenario and mock-fixture JSON files are read once up to `MAX_FILE_BYTES + 1` bytes (`1,048,576` bytes = 1 MiB) and hashed via SHA-256 on the exact byte snapshot parsed:
+
+| Limit / Rule | Value / Behavior | Error Code |
+| --- | --- | --- |
+| Max file size | `1,048,576` bytes (1 MiB) | `E_LIMIT` |
+| Encoding | Strict UTF-8 without BOM (`\xef\xbb\xbf` rejected) | `E_JSON` |
+| Max JSON container depth | `32` levels (root = 1) | `E_LIMIT` |
+| Duplicate object keys | Rejected at every depth | `E_JSON` |
+| Non-finite constants | `NaN`, `Infinity`, `-Infinity` rejected | `E_JSON` |
+| Number token / profile | `<= 64` ASCII chars, `<= 37` Decimal digits, exponent in `[-18, 18]`, `abs <= 10^18` | `E_LIMIT` |
+| Max steps per scenario | `1..64` | `E_SCHEMA` / `E_LIMIT` |
+| Identifiers (`scenario_id`, `step_id`, `serial`) | `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` (serial also allows `:`, cannot start with `-`) | `E_SCHEMA` / `E_ARGUMENT` |
+| Unknown fields | Rejected at every schema object level | `E_SCHEMA` |
+
+## 3. Scenario JSON v1 Schema
+
+Top-level object:
+- Required:
+  - `schema_version`: exact integer token `1` (rejects `1.0`, `true`, `"1"`)
+  - `scenario_id`: ASCII identifier (`1..128` chars)
+  - `package_name`: Android package identifier (`[A-Za-z][A-Za-z0-9_]*` with at least two dot-separated segments, max `255` chars)
+  - `steps`: non-empty list (`1..64` step objects)
+- Optional:
+  - `description`: non-blank string (`<= 512` chars)
+  - `activity`: default Android activity component (e.g., `.UpgradeActivity` or `pkg/.UpgradeActivity`; any `pkg/` prefix MUST equal `package_name`)
+  - `recovery_budget_ms`: integer in `[1, 600000]`
+
+Every step accepts common fields:
+- Required: `action`
+- Optional: `step_id` (unique across scenario; defaults to `step-01`, `step-02`, ...), `description` (`<= 512` chars), `timeout_ms` (integer in `[100, 300000]`).
+
+### Supported Actions (9 explicit types)
+
+| Action | Required Fields | Optional Fields (Defaults) | ADB Commands & Failure Criteria |
+| --- | --- | --- | --- |
+| `airgap_enable` | — | `settle_ms` (`0`, `0..30000`), `timeout_ms` (`15000`) | Runs `shell cmd connectivity airplane-mode enable`; on non-zero exit falls back to `shell settings put global airplane_mode_on 1` + `am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true`. Fails on timeout or toggle failure. |
+| `airgap_disable` | — | `settle_ms` (`0`, `0..30000`), `timeout_ms` (`15000`) | Symmetric disable (`disable` / `0` / `false`). Fails on timeout or toggle failure. |
+| `assert_airgap` | — | `expected` (`"enabled"` \| `"disabled"`, `"enabled"`), `require_validated_network` (`false`), `timeout_ms` (`15000`) | Queries `shell settings get global airplane_mode_on` AND `shell dumpsys connectivity`. When `"enabled"`, fails (`airgap_leak_active_network` or `airplane_mode_not_enabled`) unless `airplane_mode_on == "1"`, active default network is `none`/absent, and zero `CONNECTED`/`VALIDATED` transports appear. |
+| `process_kill` | — | `method` (`"am_force_stop"` \| `"am_kill"` \| `"am_crash"`, `"am_force_stop"`), `capture_logcat` (`true`), `timeout_ms` (`15000`) | Runs `shell am force-stop\|kill\|crash <pkg>`. If `capture_logcat=true`, scans `logcat -d -t 200` (for non-`am_crash` methods, fails on crash/ANR/LMK). |
+| `trim_memory` | — | `level` (`RUNNING_MODERATE`, `RUNNING_LOW`, `RUNNING_CRITICAL`, `UI_HIDDEN`, `BACKGROUND`, `MODERATE`, `COMPLETE`; `"RUNNING_CRITICAL"`), `capture_logcat` (`true`), `timeout_ms` (`15000`) | Runs `shell am send-trim-memory <pkg> <level>`. Scans `logcat -d -t 200` when `capture_logcat=true`. |
+| `apk_upgrade` | `apk_path` | `expected_version_code` (`1..2147483647`), `allow_test` (`false`), `replace` (`true`), `capture_logcat` (`true`), `timeout_ms` (`120000`) | Runs `install [-r] [-t] <apk>`. Requires exit `0` AND `"Success"` line; checks `dumpsys package <pkg>` `versionCode` if configured. Classifies `INSTALL_FAILED_*` on failure. |
+| `apk_downgrade_expect_reject` | `apk_path` | `expected_error_code` (`"INSTALL_FAILED_VERSION_DOWNGRADE"`), `expected_version_code`, `allow_test` (`false`), `timeout_ms` (`120000`) | Runs `install -r [-t] <apk>`. **Fails** if install succeeds (`downgrade_unexpectedly_allowed`) or fails with a different install code (`unexpected_downgrade_error_code`). Verifies `versionCode` remained intact if `expected_version_code` is given. |
+| `launch_activity` | — (uses top-level `activity` if omitted) | `activity`, `wait_for_launch` (`true`), `force_stop_first` (`false`), `max_launch_ms` (`1..300000`), `capture_logcat` (`true`), `timeout_ms` (`30000`) | Runs `shell am start [-W] [-S] -n <component>`. Requires `"Status: ok"` when `-W` is used, checks `TotalTime`/`WaitTime <= max_launch_ms`, and inspects `logcat -d -t 200`. |
+| `logcat_wait` | `pattern` | `match_mode` (`"substring"` \| `"regex"`, `"substring"`), `poll_interval_ms` (`250`, `50..10000`), `max_recovery_ms`, `fail_on_crash` (`true`), `fail_on_anr` (`true`), `fail_on_lmk` (`true`), `tag_filter`, `timeout_ms` (`30000`) | Polls `shell logcat -d -v time [-s <tag_filter>]`. Scans every poll for package-scoped Crash (`FATAL EXCEPTION` / `Fatal signal` / `Force finishing activity`), ANR (`ANR in <pkg>` / `Input dispatching timed out`), and LMK/OOM (`lowmemorykiller` / `lmkd` / `am_kill` / `OutOfMemoryError`). Fails on anomaly, timeout, or `wait_elapsed_ms > max_recovery_ms`. |
+
+## 4. Recovery Timing Semantics
+
+- Disruption window starts at `start_ms` of the first executed step in `{airgap_enable, process_kill, trim_memory}`.
+- Recovery completes at `end_ms` of the last passing step in `{launch_activity, logcat_wait}` after disruption began.
+- When no steps fail, `summary.recovery_timing_ms = recovery_end_ms - disruption_start_ms`. If `recovery_budget_ms` is configured and `recovery_timing_ms > recovery_budget_ms`, the overall scenario fails (`exit_code = 1`, `failure_reason = "recovery_budget_exceeded"`).
+
+## 5. Mock Fixture Schema v1 (`MockAdbTransport`)
+
+- Required: `schema_version: 1`, `fixture_kind: "synthetic_mock_device"`, `serial`, `command_rules` (`<= 256` entries).
+- Optional: `description`, `device_state` (default `"device"`), `default_response` (`returncode`, `stdout`, `stderr`, optional `latency_ms`, `timed_out`).
+- Rule matching priority: exact `match_args` first, then longest `match_prefix`, then `default_response`.
+- Virtual clock advances deterministically by each simulated command's `latency_ms` (or `timeout_ms` when timed out) and `advance_ms()` during polling waits.
+
+## 6. CLI Exit Codes & Stable Error Codes
+
+| Exit Code | Meaning | Output Stream |
+| --- | --- | --- |
+| `0` | Scenario validated (`validate`) or all steps + recovery budget passed (`run`) | JSON summary on `stdout` |
+| `1` | Chaos, airgap, upgrade/downgrade, logcat anomaly, or recovery-latency assertion failed (`run`) | JSON summary on `stdout`; `report.json` + `report.html` written |
+| `2` | Invalid arguments, JSON/schema/limit violation, missing `adb`, unavailable device, missing APK, or existing `--out` | JSON `{"error": {"code", "message", "location"}}` on `stderr` |
+
+Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OUTPUT_EXISTS`, `E_ADB_MISSING`, `E_ADB_UNAVAILABLE`.
+
+## 7. Optional Read-Only MCP Boundary (`server.py`)
+
+- `server.py` is strictly decoupled from core execution and requires `mcp==2.3.0` (`requirements-mcp.txt`) only when launching the stdio MCP server.
+- Exposes a single tool `droid_chaos_validate_scenario(scenario_path: str)` annotated `read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False`.
+- Chaos mutation actions (`run`, `airgap_enable`, `process_kill`, `trim_memory`, `apk_upgrade`) are deliberately excluded from MCP so unguarded agents cannot alter devices over MCP.

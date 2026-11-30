@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "scenario_id": "synthetic-upgrade-and-airgap-v1",
+  "package_name": "io.github.leejunhao791.deliverydemo.upgrade",
+  "activity": ".UpgradeActivity",
+  "description": "Synthetic demonstration scenario combining APK upgrade, downgrade rejection verification, airgap isolation, memory pressure, process kill, and logcat recovery check. Replace synthetic APK paths with real local APKs for physical device runs.",
+  "recovery_budget_ms": 10000,
+  "steps": [
+    {
+      "step_id": "upgrade-v2",
+      "action": "apk_upgrade",
+      "description": "Install candidate v2 APK and confirm versionCode=2 (synthetic path placeholder for mock demo)",
+      "apk_path": "synthetic/candidate-v2.apk",
+      "expected_version_code": 2,
+      "replace": true,
+      "timeout_ms": 120000
+    },
+    {
+      "step_id": "reject-downgrade-v1",
+      "action": "apk_downgrade_expect_reject",
+      "description": "Attempt downgrade to v1 and assert INSTALL_FAILED_VERSION_DOWNGRADE rejection",
+      "apk_path": "synthetic/baseline-v1.apk",
+      "expected_error_code": "INSTALL_FAILED_VERSION_DOWNGRADE",
+      "expected_version_code": 2,
+      "timeout_ms": 120000
+    },
+    {
+      "step_id": "launch-upgraded",
+      "action": "launch_activity",
+      "description": "Launch upgraded activity before fault injection",
+      "max_launch_ms": 3000,
+      "timeout_ms": 30000
+    },
+    {
+      "step_id": "enable-airgap",
+      "action": "airgap_enable",
+      "description": "Enable airplane mode to sever wireless connectivity",
+      "settle_ms": 100,
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "verify-airgap-isolated",
+      "action": "assert_airgap",
+      "description": "Verify airplane_mode_on=1 and zero connected/validated transports in dumpsys connectivity",
+      "expected": "enabled",
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "pressure-trim",
+      "action": "trim_memory",
+      "description": "Dispatch RUNNING_CRITICAL memory trim signal",
+      "level": "RUNNING_CRITICAL",
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "kill-app",
+      "action": "process_kill",
+      "description": "Force-stop app process under airgap and memory pressure",
+      "method": "am_force_stop",
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "disable-airgap",
+      "action": "airgap_disable",
+      "description": "Disable airplane mode to restore network connectivity",
+      "settle_ms": 100,
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "verify-airgap-restored",
+      "action": "assert_airgap",
+      "description": "Verify airplane_mode_on=0 and validated network restored",
+      "expected": "disabled",
+      "require_validated_network": true,
+      "timeout_ms": 15000
+    },
+    {
+      "step_id": "relaunch-after-chaos",
+      "action": "launch_activity",
+      "description": "Relaunch activity and verify clean startup without crash/ANR/LMK",
+      "max_launch_ms": 3000,
+      "timeout_ms": 30000
+    },
+    {
+      "step_id": "wait-session-recovered",
+      "action": "logcat_wait",
+      "description": "Wait for recovery marker in logcat within budget",
+      "pattern": "UpgradeActivity: Recovered session",
+      "match_mode": "substring",
+      "poll_interval_ms": 250,
+      "max_recovery_ms": 2000,
+      "timeout_ms": 5000
+    }
+  ]
+}
