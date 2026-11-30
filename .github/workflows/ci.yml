@@ -55,5 +55,25 @@ jobs:
       - run: python -m pip install -r requirements-mcp.txt
       - run: python -B -m unittest discover -s tests -v
       - name: Smoke-test read-only MCP stdio tool
-        run: >-
-          python -c "import asyncio, sys; from mcp import Client, StdioServerParameters; async def main(): async with Client(StdioServerParameters(command=sys.executable, args=['-B', 'server.py'])) as c: tools = (await c.list_tools()).tools; assert [t.name for t in tools] == ['droid_chaos_validate_scenario'] and tools[0].annotations.read_only_hint; res = await c.call_tool('droid_chaos_validate_scenario', {'scenario_path': 'examples/upgrade-and-airgap.json'}); assert not res.is_error and res.structured_content['exit_code'] == 0; asyncio.run(main())"
+        shell: bash
+        run: |
+          python -B - <<'EOF'
+          import asyncio
+          import sys
+          from mcp import Client, StdioServerParameters
+
+          async def main() -> None:
+              async with Client(StdioServerParameters(command=sys.executable, args=["-B", "server.py"])) as client:
+                  tools = (await client.list_tools()).tools
+                  assert [t.name for t in tools] == ["droid_chaos_validate_scenario"], tools
+                  assert tools[0].annotations.read_only_hint
+                  assert not tools[0].annotations.open_world_hint
+                  res = await client.call_tool(
+                      "droid_chaos_validate_scenario",
+                      {"scenario_path": "examples/upgrade-and-airgap.json"},
+                  )
+                  assert not res.is_error, res.content
+                  assert res.structured_content["exit_code"] == 0, res.structured_content
+
+          asyncio.run(main())
+          EOF

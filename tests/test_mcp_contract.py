@@ -96,3 +96,39 @@ class McpContractTests(unittest.TestCase):
         self.assertEqual(tool_name, "droid_chaos_validate_scenario")
         self.assertEqual(ann_kwargs, server.READ_ONLY_ANNOTATIONS)
         self.assertIs(fn, server.droid_chaos_validate_scenario)
+
+
+@unittest.skipUnless(server.MCP_AVAILABLE, "optional mcp package not installed")
+class McpStdioRoundTripTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stdio_client_lists_and_validates_scenario(self) -> None:
+        from mcp import Client, StdioServerParameters
+
+        async with Client(
+            StdioServerParameters(
+                command=sys.executable,
+                args=["-B", str(ROOT / "server.py")],
+                cwd=ROOT,
+            )
+        ) as client:
+            tools = (await client.list_tools()).tools
+            self.assertEqual([t.name for t in tools], ["droid_chaos_validate_scenario"])
+            self.assertTrue(tools[0].annotations.read_only_hint)
+            self.assertFalse(tools[0].annotations.destructive_hint)
+            self.assertTrue(tools[0].annotations.idempotent_hint)
+            self.assertFalse(tools[0].annotations.open_world_hint)
+
+            res_ok = await client.call_tool(
+                "droid_chaos_validate_scenario",
+                {"scenario_path": "examples/upgrade-and-airgap.json"},
+            )
+            self.assertFalse(res_ok.is_error, res_ok.content)
+            self.assertEqual(res_ok.structured_content["exit_code"], 0)
+            self.assertEqual(res_ok.structured_content["report"]["scenario_id"], "upgrade-and-airgap-v1")
+
+            res_missing = await client.call_tool(
+                "droid_chaos_validate_scenario",
+                {"scenario_path": "examples/does-not-exist.json"},
+            )
+            self.assertFalse(res_missing.is_error, res_missing.content)
+            self.assertEqual(res_missing.structured_content["exit_code"], 2)
+            self.assertEqual(res_missing.structured_content["report"]["error"]["code"], "E_IO")
