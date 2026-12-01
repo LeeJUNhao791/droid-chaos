@@ -54,10 +54,7 @@ _ANDROID_ATTR_RES_IDS: dict[int, str] = {
 
 _MAIN_ACTION = "android.intent.action.MAIN"
 _LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER"
-_FALLBACK_CATEGORIES = frozenset({
-    "android.intent.category.LEANBACK_LAUNCHER",
-    "android.intent.category.DEFAULT",
-})
+_LEANBACK_CATEGORY = "android.intent.category.LEANBACK_LAUNCHER"
 
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 
@@ -553,7 +550,7 @@ def _parse_axml(data: bytes, location: str) -> dict[str, Any]:
                 if not a_name and a_name_idx < len(resource_map):
                     a_name = _ANDROID_ATTR_RES_IDS.get(resource_map[a_name_idx])
                 if not a_name:
-                    continue
+                    reject("E_SCHEMA", "Invalid AXML attribute name index or unresolved name", location)
                 a_name = a_name.split(":")[-1]
                 if a_name in attrs:
                     reject("E_SCHEMA", f"Duplicate AXML attribute {a_name!r}", location)
@@ -739,29 +736,18 @@ def parse_manifest_bytes(data: bytes, location: str = "AndroidManifest.xml") -> 
 
 
 def _select_launcher_activity(activities: tuple[ApkComponent, ...]) -> tuple[str | None, str | None]:
-    """Select the primary launchable activity with MAIN+LAUNCHER priority and clean fallbacks."""
+    """Select a unique launcher, preferring LAUNCHER over LEANBACK_LAUNCHER."""
     eligible = [comp for comp in activities if comp.enabled is not False and comp.is_exported]
-    if not eligible:
-        return None, None
-
-    for comp in eligible:
-        for flt in comp.intent_filters:
-            if _MAIN_ACTION in flt.actions and _LAUNCHER_CATEGORY in flt.categories:
-                return comp.name, "main_launcher"
-
-    for comp in eligible:
-        for flt in comp.intent_filters:
-            if _MAIN_ACTION in flt.actions and any(cat in _FALLBACK_CATEGORIES for cat in flt.categories):
-                return comp.name, "main_fallback"
-
-    for comp in eligible:
-        for flt in comp.intent_filters:
-            if _MAIN_ACTION in flt.actions:
-                return comp.name, "main_action"
-
-    for comp in eligible:
-        if comp.is_exported:
-            return comp.name, "exported_fallback"
+    for category, resolution in ((_LAUNCHER_CATEGORY, "main_launcher"),
+                                 (_LEANBACK_CATEGORY, "main_fallback")):
+        candidates = [comp.name for comp in eligible if any(
+            _MAIN_ACTION in flt.actions and category in flt.categories
+            for flt in comp.intent_filters
+        )]
+        if len(candidates) > 1:
+            return None, "ambiguous"
+        if candidates:
+            return candidates[0], resolution
 
     return None, None
 
@@ -782,9 +768,12 @@ def inspect_apk_manifest(
 
     launcher_activity, launcher_resolution = _select_launcher_activity(activities)
     if require_launcher and launcher_activity is None:
+        reason = "Multiple launcher activities found" if launcher_resolution == "ambiguous" else "No launcher activity found"
         reject(
             "E_SCHEMA",
-            "No launchable or exported activity found in AndroidManifest.xml",
+            f"{reason} in AndroidManifest.xml; scaffold requires a unique enabled, exported MAIN+LAUNCHER "
+            "(or MAIN+LEANBACK_LAUNCHER) activity. Inspect the activities and manually author a Scenario v1 "
+            "with the intended package_name and activity, then run validate before device use.",
             loc,
         )
 
