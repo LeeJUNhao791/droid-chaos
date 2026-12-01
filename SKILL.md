@@ -10,20 +10,29 @@ Use `droid-chaos` to validate Android chaos-recovery scenario definitions and
 verify app upgrade integrity, airgap connectivity isolation, memory trim /
 process-kill recovery, and logcat recovery timing.
 
-## Read-only scenario validation (safe first step)
+## Read-only inspection & scenario scaffolding
 
-Always validate a scenario before touching any device or emulator:
+Always inspect or validate before touching any device or emulator:
+
+Scaffolding is static inspection, not installability or device proof. The candidate
+must already be installed. Generated runs clear logcat before an explicit relaunch;
+the default `Displayed` marker checks startup only. Use an app-specific marker for
+business recovery. Generated runs attempt to restore the initial airplane-mode
+flag on success or failure, but not individual radios, process state or app data.
 
 ```sh
 python -m droid_chaos validate examples/upgrade-and-airgap.json
+python -m droid_chaos scaffold path/to/app.apk --out scenario.json [--downgrade-apk path/to/old.apk] [--recovery-marker "<text>"] [--max-recovery-ms 5000]
 ```
 
 When the optional MCP adapter (`server.py`, requires `requirements-mcp.txt`) is
-connected, ONLY `droid_chaos_validate_scenario` is exposed. It performs strict
-read-only JSON v1 schema and invariant validation and returns `{exit_code, report}`.
-Destructive/mutating chaos actions (`run`, `airgap_enable`, `process_kill`,
-`trim_memory`, `apk_upgrade`) are intentionally excluded from MCP so an
-unguarded agent cannot alter a physical device or toggle radios over MCP.
+connected, ONLY read-only `droid_chaos_validate_scenario` and
+`droid_chaos_inspect_apk_manifest` are exposed. Both perform strict read-only
+inspection without executing `aapt2` or ADB and return `{exit_code, report}`.
+File-writing (`scaffold`) and destructive/mutating chaos actions (`run`,
+`airgap_enable`, `process_kill`, `trim_memory`, `apk_upgrade`) are
+intentionally excluded from MCP so an unguarded agent cannot alter a physical
+device, toggle radios, or write files over MCP.
 
 ## Running offline mock simulations vs physical ADB devices
 

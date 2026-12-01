@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.2.0-preview.1
+
+- Fail requested passive logcat capture on command error or timeout, including intentional crash injection; missing anomaly evidence cannot count as a clean step.
+- Scaffold acceptance: explicitly relaunch after force-stop, clear stale logcat before relaunch, and attempt/verify airplane-mode flag restoration even after failures. Default `Displayed` evidence is startup-only.
+- Reject unresolved manifest booleans, unsupported long-version ordering, private/disabled launcher fallbacks and malformed AXML bounds; bound APK hashing input. Check installed candidate version before downgrade attempts.
+
+- Add pure-Python APK ZIP + `AndroidManifest.xml` inspector (`droid_chaos/apk_manifest.py`) supporting compiled binary AXML (UTF-8/UTF-16 string pools, resource map fallback, typed attribute resolution) and text XML with zip-slip/oversized/corrupt entry rejection and `MAIN`+`LAUNCHER` activity priority resolution.
+- Add `python -m droid_chaos scaffold <app.apk> --out <new_scenario.json>` (`droid_chaos/scaffold.py`, `droid_chaos/cli.py`) to deterministically synthesize and schema-validate Scenario v1 chaos-recovery suites (`launch_activity` -> `airgap_enable` -> `assert_airgap` -> `trim_memory` -> `process_kill` -> `launch_activity` -> `logcat_wait`, plus `apk_downgrade_expect_reject` with `--downgrade-apk`), strictly refusing existing `--out` targets (`exit 2`, `E_OUTPUT_EXISTS`).
+- Add read-only `droid_chaos_inspect_apk_manifest` tool to optional `server.py` MCP adapter while keeping all file-writing and device-mutating commands excluded.
+- Add synthetic binary AXML and `scaffold` end-to-end tests (`tests/test_scaffold.py`) and updated MCP contract assertions (`tests/test_mcp_contract.py`).
+
 ## v0.1.0-preview.1 - 2026-11-30
 
 Initial open-source preview baseline for `droid-chaos`.

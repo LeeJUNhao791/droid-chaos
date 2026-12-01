@@ -15,23 +15,30 @@ Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-r
 Requires Python 3.11+ with **zero third-party dependencies** for the core CLI and test suite. Physical device runs require Android `adb` on `PATH` (or `--adb`).
 
 ```sh
-# 1. Strictly validate a JSON v1 scenario (no device calls, no files written)
+# 1. Scaffold a Scenario v1 JSON directly from a local APK (no aapt2 or device required)
+python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --downgrade-apk path/to/app-old.apk
+
+# 2. Strictly validate a JSON v1 scenario (no device calls, no files written)
 python -m droid_chaos validate examples/upgrade-and-airgap.json
 
-# 2. Run deterministic offline simulation (PASS synthetic fixture -> exit 0)
+# 3. Run deterministic offline simulation (PASS synthetic fixture -> exit 0)
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
 
-# 3. Run deterministic offline simulation (FAIL airgap-leak fixture -> exit 1)
+# 4. Run deterministic offline simulation (FAIL airgap-leak fixture -> exit 1)
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
 
-# 4. Run against a physical or emulator ADB target (requires real APKs & device)
+# 5. Run against a physical or emulator ADB target (requires real APKs & device)
 python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
 
-# 5. Run the standard-library unit test suite
+# 6. Run the standard-library unit test suite
 python -m unittest discover -s tests -v
 ```
 
-The `--out` directory **must not already exist** (even an empty directory is refused with exit code `2` and `E_OUTPUT_EXISTS`), and its parent directory must exist. Each run writes deterministic `report.json` and self-contained, zero-script static `report.html`.
+`scaffold` safely parses compiled binary AXML (`AndroidManifest.xml`) from local `.apk` archives in pure Python (extracting `package`, `versionCode`, `versionName`, SDK levels, `MAIN`+`LAUNCHER` activity, exported components, and permissions) and writes a create-only Scenario v1 JSON containing `launch_activity` -> `airgap_enable` -> `assert_airgap` -> `trim_memory` (`RUNNING_CRITICAL`) -> `process_kill` -> `launch_activity` -> `logcat_wait` (plus `apk_downgrade_expect_reject` when `--downgrade-apk` is supplied with a lower `versionCode`). Optional flags: `--recovery-marker <text>` and `--max-recovery-ms <int>`.
+
+The candidate must already be installed. Generated scenarios clear logcat before explicitly relaunching after force-stop; the default `Displayed` marker checks startup only. Supply an app-specific `--recovery-marker` to check business recovery. The runner attempts to restore the original airplane-mode flag on success or failure and reports cleanup failures; individual radios, app data and process state are not restored. See [scaffold limits](docs/design/contract.md#8-apk-scaffold-boundaries) before device use.
+
+The `--out` target (directory for `run`, file for `scaffold`) **must not already exist** (even an empty directory or existing file is refused with exit code `2` and `E_OUTPUT_EXISTS`), and its parent directory must exist. Each `run` writes deterministic `report.json` and self-contained, zero-script static `report.html`.
 
 ## Scenario v1 & supported actions
 
@@ -75,7 +82,7 @@ python -m pip install -r requirements-mcp.txt
 python -B server.py
 ```
 
-For safety, `server.py` exposes **only** the read-only `droid_chaos_validate_scenario` tool (`read_only_hint=true`, `destructive_hint=false`, `open_world_hint=false`). Device mutation, radio toggling, process killing, and APK installation are deliberately excluded from MCP.
+For safety, `server.py` exposes **only** the read-only `droid_chaos_validate_scenario` and `droid_chaos_inspect_apk_manifest` tools (`read_only_hint=true`, `destructive_hint=false`, `open_world_hint=false`). File-writing (`scaffold`) and device mutation commands (radio toggling, process killing, memory trim, and APK installation) are deliberately excluded from MCP.
 
 ## Contributing & license
 

@@ -40,6 +40,7 @@ Top-level object:
   - `description`: non-blank string (`<= 512` chars)
   - `activity`: default Android activity component (e.g., `.UpgradeActivity` or `pkg/.UpgradeActivity`; any `pkg/` prefix MUST equal `package_name`)
   - `recovery_budget_ms`: integer in `[1, 600000]`
+  - `restore_airplane_mode`: boolean (default `false`); snapshot before steps, attempt restoration in `finally`, verify the global flag, and fail the report if restoration fails. Does not restore individual radios, app data or process state.
 
 Every step accepts common fields:
 - Required: `action`
@@ -55,8 +56,8 @@ Every step accepts common fields:
 | `process_kill` | — | `method` (`"am_force_stop"` \| `"am_kill"` \| `"am_crash"`, `"am_force_stop"`), `capture_logcat` (`true`), `timeout_ms` (`15000`) | Runs `shell am force-stop\|kill\|crash <pkg>`. If `capture_logcat=true`, scans `logcat -d -t 200` (for non-`am_crash` methods, fails on crash/ANR/LMK). |
 | `trim_memory` | — | `level` (`RUNNING_MODERATE`, `RUNNING_LOW`, `RUNNING_CRITICAL`, `UI_HIDDEN`, `BACKGROUND`, `MODERATE`, `COMPLETE`; `"RUNNING_CRITICAL"`), `capture_logcat` (`true`), `timeout_ms` (`15000`) | Runs `shell am send-trim-memory <pkg> <level>`. Scans `logcat -d -t 200` when `capture_logcat=true`. |
 | `apk_upgrade` | `apk_path` | `expected_version_code` (`1..2147483647`), `allow_test` (`false`), `replace` (`true`), `capture_logcat` (`true`), `timeout_ms` (`120000`) | Runs `install [-r] [-t] <apk>`. Requires exit `0` AND `"Success"` line; checks `dumpsys package <pkg>` `versionCode` if configured. Classifies `INSTALL_FAILED_*` on failure. |
-| `apk_downgrade_expect_reject` | `apk_path` | `expected_error_code` (`"INSTALL_FAILED_VERSION_DOWNGRADE"`), `expected_version_code`, `allow_test` (`false`), `timeout_ms` (`120000`) | Runs `install -r [-t] <apk>`. **Fails** if install succeeds (`downgrade_unexpectedly_allowed`) or fails with a different install code (`unexpected_downgrade_error_code`). Verifies `versionCode` remained intact if `expected_version_code` is given. |
-| `launch_activity` | — (uses top-level `activity` if omitted) | `activity`, `wait_for_launch` (`true`), `force_stop_first` (`false`), `max_launch_ms` (`1..300000`), `capture_logcat` (`true`), `timeout_ms` (`30000`) | Runs `shell am start [-W] [-S] -n <component>`. Requires `"Status: ok"` when `-W` is used, checks `TotalTime`/`WaitTime <= max_launch_ms`, and inspects `logcat -d -t 200`. |
+| `apk_downgrade_expect_reject` | `apk_path` | `expected_error_code` (`"INSTALL_FAILED_VERSION_DOWNGRADE"`), `expected_version_code`, `allow_test` (`false`), `timeout_ms` (`120000`) | Runs `install -r [-t] <apk>`. **Fails** if install succeeds (`downgrade_unexpectedly_allowed`) or fails with a different install code (`unexpected_downgrade_error_code`). Checks installed `versionCode` before installation and again after rejection if `expected_version_code` is given. |
+| `launch_activity` | — (uses top-level `activity` if omitted) | `activity`, `wait_for_launch` (`true`), `force_stop_first` (`false`), `clear_logcat_before` (`false`; runs `logcat -c` before launch, fails if clearing fails), `max_launch_ms` (`1..300000`), `capture_logcat` (`true`), `timeout_ms` (`30000`) | Runs `shell am start [-W] [-S] -n <component>`. Requires `"Status: ok"` when `-W` is used, checks `TotalTime`/`WaitTime <= max_launch_ms`, and inspects `logcat -d -t 200`. |
 | `logcat_wait` | `pattern` | `match_mode` (`"substring"` \| `"regex"`, `"substring"`), `poll_interval_ms` (`250`, `50..10000`), `max_recovery_ms`, `fail_on_crash` (`true`), `fail_on_anr` (`true`), `fail_on_lmk` (`true`), `tag_filter`, `timeout_ms` (`30000`) | Polls `shell logcat -d -v time [-s <tag_filter>]`. Scans every poll for package-scoped Crash (`FATAL EXCEPTION` / `Fatal signal` / `Force finishing activity`), ANR (`ANR in <pkg>` / `Input dispatching timed out`), and LMK/OOM (`lowmemorykiller` / `lmkd` / `am_kill` / `OutOfMemoryError`). Fails on anomaly, timeout, or `wait_elapsed_ms > max_recovery_ms`. |
 
 ## 4. Recovery Timing Semantics
@@ -80,10 +81,20 @@ Every step accepts common fields:
 | `1` | Chaos, airgap, upgrade/downgrade, logcat anomaly, or recovery-latency assertion failed (`run`) | JSON summary on `stdout`; `report.json` + `report.html` written |
 | `2` | Invalid arguments, JSON/schema/limit violation, missing `adb`, unavailable device, missing APK, or existing `--out` | JSON `{"error": {"code", "message", "location"}}` on `stderr` |
 
-Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OUTPUT_EXISTS`, `E_ADB_MISSING`, `E_ADB_UNAVAILABLE`.
+Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OUTPUT_EXISTS`, `E_ADB_MISSING`, `E_ADB_UNAVAILABLE`, `E_ADB_STATE`.
 
 ## 7. Optional Read-Only MCP Boundary (`server.py`)
 
 - `server.py` is strictly decoupled from core execution and requires `mcp==2.3.0` (`requirements-mcp.txt`) only when launching the stdio MCP server.
-- Exposes a single tool `droid_chaos_validate_scenario(scenario_path: str)` annotated `read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False`.
+- Exposes `droid_chaos_validate_scenario(scenario_path: str)` and `droid_chaos_inspect_apk_manifest(apk_path: str)` annotated `read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False`.
 - Chaos mutation actions (`run`, `airgap_enable`, `process_kill`, `trim_memory`, `apk_upgrade`) are deliberately excluded from MCP so unguarded agents cannot alter devices over MCP.
+
+## 8. APK Scaffold Boundaries
+
+`scaffold` reads only the manifest; it does not validate installability, signing, split dependencies or runtime component overrides. APK files are limited to 512 MiB, manifests to 2 MiB, and ZIP entries to 100,000. Unresolved explicit booleans and nonzero/unresolved `versionCodeMajor` fail closed; resource-table values are not resolved. Launcher fallback selects only enabled exported components. Permission-protected components still require device-specific authorization.
+
+The candidate APK must already be installed. Optional downgrade testing requires the expected installed version before attempting installation; signing/policy rejection may differ from `INSTALL_FAILED_VERSION_DOWNGRADE`. An unexpectedly successful downgrade is a failure and is not rolled back.
+
+Generated scenarios explicitly relaunch after force-stop, clearing logcat first to exclude stale markers. Clearing discards existing device logs. The default `Displayed <package>/` marker checks startup only; an explicit `--recovery-marker` adds the caller's app-specific assertion, not inferred business correctness. Generic hand-authored `logcat_wait` steps still read the retained log buffer unless their scenario establishes a fresh boundary.
+
+Generated scenarios enable `restore_airplane_mode`; restoration status and commands are recorded under `cleanup` and summarized in report limitations. It verifies only the global airplane flag, not connectivity restoration. Process state, data, installation changes, and individual radio settings are not restored. Terminated host processes or lost devices can prevent cleanup.
