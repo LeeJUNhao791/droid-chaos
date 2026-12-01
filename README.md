@@ -14,6 +14,8 @@ Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-r
 
 Requires Python 3.11+ with **zero third-party dependencies** for the core CLI and test suite. Physical device runs require Android `adb` on `PATH` (or `--adb`).
 
+Download the attached source ZIP and `SHA256SUMS` from a [release](https://github.com/LeeJUNhao791/droid-chaos/releases), verify its SHA-256, extract it, and open a terminal in the extracted `droid-chaos` directory (the one containing this README). Run the commands from that directory; no package installation is needed.
+
 ```sh
 # 1. Scaffold a Scenario v1 JSON directly from a local APK (no aapt2 or device required)
 python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --downgrade-apk path/to/app-old.apk
@@ -22,17 +24,17 @@ python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --
 python -m droid_chaos validate examples/upgrade-and-airgap.json
 
 # 3. Run deterministic offline simulation (PASS synthetic fixture -> exit 0)
+python -c "from pathlib import Path; Path('reports').mkdir(exist_ok=True)"
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
 
 # 4. Run deterministic offline simulation (FAIL airgap-leak fixture -> exit 1)
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
 
-# 5. Run against a physical or emulator ADB target (requires real APKs & device)
-python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
-
-# 6. Run the standard-library unit test suite
+# 5. Run the standard-library unit test suite
 python -m unittest discover -s tests -v
 ```
+
+Steps 2–5 work without an APK or Android tools. Step 1 needs your local APKs; omit `--downgrade-apk` if you only have one. All `run` commands above explicitly select mock simulation. On a repeat run, choose new output names such as `mock-pass-02`.
 
 `scaffold` safely parses compiled binary AXML (`AndroidManifest.xml`) from local `.apk` archives in pure Python (extracting `package`, `versionCode`, `versionName`, SDK levels, `MAIN`+`LAUNCHER` activity, exported components, and permissions) and writes a create-only Scenario v1 JSON containing `launch_activity` -> `airgap_enable` -> `assert_airgap` -> `trim_memory` (`RUNNING_CRITICAL`) -> `process_kill` -> `launch_activity` -> `logcat_wait` (plus `apk_downgrade_expect_reject` when `--downgrade-apk` is supplied with a lower `versionCode`). Optional flags: `--recovery-marker <text>` and `--max-recovery-ms <int>`.
 
@@ -40,7 +42,23 @@ The candidate must already be installed. Generated scenarios clear logcat before
 
 Scaffold requires one enabled, exported `MAIN`+`LAUNCHER` activity (or, when none exists, one `MAIN`+`LEANBACK_LAUNCHER` activity). Missing or ambiguous launchers return `E_SCHEMA` without writing a scenario. Inspect the activity inventory and manually author a Scenario v1 with the intended `package_name` and `activity`, then run `validate`; arbitrary exported pages are not selected automatically.
 
+To inspect an ambiguous APK without selecting a launcher:
+
+```sh
+python -c "import json,sys; from droid_chaos.apk_manifest import inspect_apk_manifest; print(json.dumps(inspect_apk_manifest(sys.argv[1]).to_dict(),indent=2))" path/to/app.apk
+```
+
+For manual recovery, copy `examples/upgrade-and-airgap.json` to a new file, set `package_name` and `activity` from the inventory, and review every step. Any step-level `activity` overrides the top-level value; update those too. Remove upgrade/downgrade steps when they are not intended, and replace the example recovery marker with your own. Save as UTF-8 without BOM, then run `validate`. For a synthetic run, adapt the fixture to the edited scenario as shown in [the mock example](docs/actual-apk-validation.md#reproduce-with-your-own-apk); the unchanged example fixture is not an app-specific observation.
+
 The `--out` target (directory for `run`, file for `scaffold`) **must not already exist** (even an empty directory or existing file is refused with exit code `2` and `E_OUTPUT_EXISTS`), and its parent directory must exist. Each `run` writes deterministic `report.json` and self-contained, zero-script static `report.html`.
+
+### Separate real-device execution
+
+The following command changes device state. Use it only for an intended physical-device or emulator test after reviewing your scenario and the scaffold limits above:
+
+```sh
+python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
+```
 
 ## Scenario v1 & supported actions
 

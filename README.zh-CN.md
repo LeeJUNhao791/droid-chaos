@@ -14,6 +14,8 @@
 
 核心命令行与单元测试**完全仅依赖 Python 3.11+ 标准库**，无需安装第三方包。真机执行模式需要在 `PATH` 中提供 Android `adb`（或通过 `--adb` 指定）。
 
+从 [Release](https://github.com/LeeJUNhao791/droid-chaos/releases) 下载附带的源码 ZIP 和 `SHA256SUMS`，核对 SHA-256 后解压，在包含本 README 的 `droid-chaos` 目录打开终端。以下命令均在该目录执行，无需安装项目包。
+
 ```sh
 # 1. 从本地 APK 自动生成合法的 Scenario v1 场景文件（纯标准库解析，无需 aapt2 或真机）
 python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --downgrade-apk path/to/app-old.apk
@@ -22,17 +24,17 @@ python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --
 python -m droid_chaos validate examples/upgrade-and-airgap.json
 
 # 3. 运行离线确定性模拟（合成通过夹具 -> 退出码 0）
+python -c "from pathlib import Path; Path('reports').mkdir(exist_ok=True)"
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
 
 # 4. 运行离线确定性模拟（合成断网泄漏夹具 -> 退出码 1）
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
 
-# 5. 连接真机或模拟器 ADB 运行（需替换为本地真实 APK 与场景）
-python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
-
-# 6. 运行标准库单元测试套件
+# 5. 运行标准库单元测试套件
 python -m unittest discover -s tests -v
 ```
+
+步骤 2–5 无需 APK 或 Android 工具。步骤 1 需要自己的本地 APK；只有一个 APK 时省略 `--downgrade-apk`。以上所有 `run` 命令均显式选择模拟模式。重复执行时请改用 `mock-pass-02` 等新输出名称。
 
 `scaffold` 子命令使用纯 Python 安全解析 `.apk` 压缩包内的二进制 AXML（`AndroidManifest.xml`），提取 `package`、`versionCode`、`versionName`、SDK 版本、`MAIN`+`LAUNCHER` 启动 Activity、导出组件及声明权限，并确定性地合成包含 `launch_activity` -> `airgap_enable` -> `assert_airgap` -> `trim_memory` (`RUNNING_CRITICAL`) -> `process_kill` -> `launch_activity` -> `logcat_wait` 的 Scenario v1 JSON 文件（传入较低版本的 `--downgrade-apk` 时还会自动前置 `apk_downgrade_expect_reject` 降级拦截检查）。支持可选参数 `--recovery-marker <text>` 与 `--max-recovery-ms <int>`。
 
@@ -40,7 +42,23 @@ python -m unittest discover -s tests -v
 
 脚手架要求存在唯一启用且导出的 `MAIN`+`LAUNCHER` Activity；没有该类入口时，允许唯一的 `MAIN`+`LEANBACK_LAUNCHER` 电视入口。缺少入口或同类入口有多个时返回 `E_SCHEMA`，不生成场景。请查看 Activity 清单，手工编写指定 `package_name` 和 `activity` 的 Scenario v1，再执行 `validate`；不会自动选择任意导出页面。
 
+多入口 APK 可通过以下只读命令查看清单，不必先选择启动入口：
+
+```sh
+python -c "import json,sys; from droid_chaos.apk_manifest import inspect_apk_manifest; print(json.dumps(inspect_apk_manifest(sys.argv[1]).to_dict(),indent=2))" path/to/app.apk
+```
+
+手工处理时，将 `examples/upgrade-and-airgap.json` 复制为新文件，根据清单设置 `package_name` 和 `activity`，逐步检查动作。步骤内的 `activity` 会覆盖顶层值，存在时也要修改；不需要升级或降级时删除对应步骤，并将示例恢复标记替换为自己的标记。保存为无 BOM 的 UTF-8 后执行 `validate`。合成模拟还需按[模拟示例](docs/actual-apk-validation.md#reproduce-with-your-own-apk)调整夹具响应；原示例夹具不代表你的应用实际行为。
+
 `--out` 目标路径（`run` 对应目录、`scaffold` 对应文件）**必须尚不存在**（即使空目录或已有文件也会被拒绝，返回退出码 `2` 与 `E_OUTPUT_EXISTS`），且其父目录必须存在。每次 `run` 会在新目录中生成可复现的 `report.json` 与零脚本静态自包含 `report.html`。
+
+### 单独执行真机测试
+
+以下命令会改变设备状态。仅在确实需要真机或模拟器测试、已检查场景及上述脚手架边界时使用：
+
+```sh
+python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
+```
 
 ## Scenario v1 与支持的 9 类动作
 

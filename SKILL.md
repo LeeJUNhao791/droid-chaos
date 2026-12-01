@@ -39,6 +39,7 @@ device, toggle radios, or write files over MCP.
 - **Offline simulation (no device, deterministic simulated clock):**
 
   ```sh
+  python -c "from pathlib import Path; Path('reports').mkdir(exist_ok=True)"
   python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
   ```
 
