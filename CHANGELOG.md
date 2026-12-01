@@ -4,6 +4,7 @@
 
 ## v0.2.0-preview.1
 
+- Fail requested passive logcat capture on command error or timeout, including intentional crash injection; missing anomaly evidence cannot count as a clean step.
 - Scaffold acceptance: explicitly relaunch after force-stop, clear stale logcat before relaunch, and attempt/verify airplane-mode flag restoration even after failures. Default `Displayed` evidence is startup-only.
 - Reject unresolved manifest booleans, unsupported long-version ordering, private/disabled launcher fallbacks and malformed AXML bounds; bound APK hashing input. Check installed candidate version before downgrade attempts.
 

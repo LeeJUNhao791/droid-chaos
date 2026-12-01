@@ -267,6 +267,8 @@ def _passive_logcat_scan(
 
 
 def _anomaly_failure_reason(anomalies: dict[str, Any], *, check_crash: bool = True, check_anr: bool = True, check_lmk: bool = True) -> str | None:
+    if anomalies.get("logcat_ok") is False:
+        return "logcat_read_failed"
     if check_crash and anomalies["crash_count"] > 0:
         return "crash_detected"
     if check_anr and anomalies["anr_count"] > 0:
@@ -372,11 +374,13 @@ def _execute_step(
             return False, commands, airgap_state, anomalies, details
         if step["capture_logcat"]:
             anomalies = _passive_logcat_scan(transport, package_name, timeout_ms, commands)
-            if step["method"] != "am_crash":
-                reason = _anomaly_failure_reason(anomalies)
-                if reason:
-                    details["failure_reason"] = reason
-                    return False, commands, airgap_state, anomalies, details
+            check_anomalies = step["method"] != "am_crash"
+            reason = _anomaly_failure_reason(
+                anomalies, check_crash=check_anomalies, check_anr=check_anomalies, check_lmk=check_anomalies
+            )
+            if reason:
+                details["failure_reason"] = reason
+                return False, commands, airgap_state, anomalies, details
         return True, commands, airgap_state, anomalies, details
 
     if action == "trim_memory":

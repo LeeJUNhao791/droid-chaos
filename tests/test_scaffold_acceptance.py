@@ -72,6 +72,49 @@ class ScaffoldAcceptanceTests(unittest.TestCase):
         report = run_scenario(self.scenario("OLD_READY"), StatefulMock(fresh=False))
         self.assertEqual(report["status"], "failed")
 
+    def test_each_requested_logcat_capture_failure_fails_generated_scenario(self):
+        for failed_capture in (1, 2, 3, 4):
+            for timed_out in (False, True):
+                with self.subTest(capture=failed_capture, timed_out=timed_out):
+                    transport = StatefulMock()
+                    select = transport._select_response
+                    captures = 0
+                    def response(args):
+                        nonlocal captures
+                        result = select(args)
+                        if args == ("shell", "logcat", "-d", "-t", "200"):
+                            captures += 1
+                            if captures == failed_capture:
+                                result.update(returncode=1, timed_out=timed_out)
+                        return result
+                    with patch.object(transport, "_select_response", side_effect=response):
+                        report = run_scenario(self.scenario("NEW_READY"), transport)
+                    self.assertEqual(report["status"], "failed")
+                    failed = next(step for step in report["steps"] if step["status"] == "failed")
+                    self.assertEqual(failed["details"]["failure_reason"], "logcat_read_failed")
+                    self.assertEqual(report["steps"][-1]["status"], "skipped")
+                    self.assertEqual(transport.airplane, "0")
+
+    def test_crash_injection_and_upgrade_still_require_requested_logcat(self):
+        for step in ({"action": "process_kill", "method": "am_crash"},
+                     {"action": "apk_upgrade", "apk_path": "synthetic.apk"}):
+            with self.subTest(action=step["action"]):
+                scenario = validate_scenario({"schema_version": 1, "scenario_id": "capture",
+                    "package_name": "com.example.app", "steps": [step]})
+                transport = StatefulMock()
+                select = transport._select_response
+                def response(args):
+                    result = select(args)
+                    if args[0] == "install":
+                        result["stdout"] = "Success"
+                    if args == ("shell", "logcat", "-d", "-t", "200"):
+                        result["returncode"] = 1
+                    return result
+                with patch.object(transport, "_select_response", side_effect=response):
+                    report = run_scenario(scenario, transport)
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["steps"][0]["details"]["failure_reason"], "logcat_read_failed")
+
     def test_new_marker_is_distinct_recovery_assertion(self):
         report = run_scenario(self.scenario("NEW_READY"), StatefulMock())
         self.assertEqual(report["status"], "passed")
