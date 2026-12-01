@@ -65,7 +65,7 @@ jobs:
           async def main() -> None:
               async with Client(StdioServerParameters(command=sys.executable, args=["-B", "server.py"])) as client:
                   tools = (await client.list_tools()).tools
-                  assert [t.name for t in tools] == ["droid_chaos_validate_scenario"], tools
+                  assert [t.name for t in tools] == ["droid_chaos_validate_scenario", "droid_chaos_inspect_apk_manifest"], tools
                   assert tools[0].annotations.read_only_hint
                   assert not tools[0].annotations.open_world_hint
                   res = await client.call_tool(

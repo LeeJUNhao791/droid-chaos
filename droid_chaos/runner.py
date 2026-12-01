@@ -300,7 +300,7 @@ def _run_airgap_toggle(
             timeout_ms=timeout_ms,
         )
         commands.append(_cmd_record(bcast_res))
-        if put_res.timed_out or put_res.returncode != 0:
+        if put_res.timed_out or put_res.returncode != 0 or bcast_res.timed_out or bcast_res.returncode != 0:
             return False, commands, None, {"failure_reason": "airgap_toggle_failed"}
 
     if step.get("settle_ms", 0) > 0:
@@ -428,6 +428,15 @@ def _execute_step(
         return True, commands, airgap_state, anomalies, details
 
     if action == "apk_downgrade_expect_reject":
+        if "expected_version_code" in step:
+            v_ok, observed, v_reason = _check_version_code(
+                transport, package_name, step["expected_version_code"], timeout_ms, commands
+            )
+            details["expected_version_code"] = step["expected_version_code"]
+            details["observed_version_code"] = observed
+            if not v_ok:
+                details["failure_reason"] = v_reason
+                return False, commands, airgap_state, anomalies, details
         apk = _resolve_apk_path(step["apk_path"], transport)
         args = ["install", "-r"]
         if step["allow_test"]:
@@ -461,6 +470,11 @@ def _execute_step(
         return True, commands, airgap_state, anomalies, details
 
     if action == "launch_activity":
+        if step.get("clear_logcat_before", False):
+            cleared = transport.run(("shell", "logcat", "-c"), timeout_ms=timeout_ms)
+            commands.append(_cmd_record(cleared))
+            if cleared.timed_out or cleared.returncode != 0:
+                return False, commands, airgap_state, anomalies, {"failure_reason": "logcat_clear_failed"}
         component = _resolve_component(package_name, step["activity"])
         args = ["shell", "am", "start"]
         if step["wait_for_launch"]:
@@ -512,6 +526,9 @@ def _execute_step(
         remaining = max(1, int(round(deadline_ms - transport.now_ms())))
         res = transport.run(cmd_args, timeout_ms=remaining)
         commands.append(_cmd_record(res))
+        if res.timed_out or res.returncode != 0:
+            details["failure_reason"] = "logcat_read_failed"
+            return False, commands, airgap_state, anomalies, details
         anomalies = detect_logcat_anomalies(res.stdout, package_name)
 
         reason = _anomaly_failure_reason(
@@ -558,6 +575,53 @@ def _execute_step(
 
 
 def run_scenario(
+    scenario: dict[str, Any],
+    transport: AdbTransport,
+    *,
+    scenario_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run steps, optionally restoring the initial airplane-mode flag even on failure."""
+    if not scenario.get("restore_airplane_mode", False):
+        return _run_scenario(scenario, transport, scenario_info=scenario_info)
+    transport.check_device()
+    probe_args = ("shell", "settings", "get", "global", "airplane_mode_on")
+    before = transport.run(probe_args, timeout_ms=15_000)
+    if before.timed_out or before.returncode != 0 or before.stdout.strip() not in ("0", "1"):
+        raise DroidChaosError("E_ADB_STATE", "Cannot snapshot airplane mode; no scenario steps executed", "adb")
+    initial = before.stdout.strip() == "1"
+    cleanup: dict[str, Any] = {"initial_airplane_mode_on": initial, "status": "failed"}
+    try:
+        report = _run_scenario(scenario, transport, scenario_info=scenario_info)
+    finally:
+        try:
+            ok, commands, _, details = _run_airgap_toggle(
+                {"timeout_ms": 15_000}, transport, enable=initial
+            )
+            after = transport.run(probe_args, timeout_ms=15_000)
+            commands.append(_cmd_record(after))
+            restored = ok and not after.timed_out and after.returncode == 0 and after.stdout.strip() == ("1" if initial else "0")
+            cleanup.update(status="passed" if restored else "failed", commands=commands, details=details)
+        except DroidChaosError as exc:
+            cleanup["error"] = exc.to_dict()
+        if cleanup["status"] != "passed":
+            # Preserve both errors if cleanup failed while unwinding an operational error.
+            import sys
+            pending = sys.exc_info()[1]
+            if isinstance(pending, DroidChaosError):
+                pending.message += "; airplane-mode restoration also failed; inspect device state"
+    report["cleanup"] = cleanup
+    report["limitations"].append(
+        "Airplane-mode restoration: " + cleanup["status"] +
+        ". Only the global airplane-mode flag was checked; individual radios, app data and process state are not restored."
+    )
+    if cleanup["status"] != "passed":
+        report["status"] = "failed"
+        report["exit_code"] = 1
+        report["summary"]["failure_reason"] = "airplane_mode_restore_failed"
+    return report
+
+
+def _run_scenario(
     scenario: dict[str, Any],
     transport: AdbTransport,
     *,

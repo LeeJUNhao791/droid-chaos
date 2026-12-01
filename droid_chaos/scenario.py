@@ -85,7 +85,7 @@ ACTION_SPECS: dict[str, ActionSpec] = {
     ),
     "launch_activity": ActionSpec(
         required=(),
-        optional=("activity", "wait_for_launch", "force_stop_first", "max_launch_ms", "capture_logcat"),
+        optional=("activity", "wait_for_launch", "force_stop_first", "max_launch_ms", "capture_logcat", "clear_logcat_before"),
         default_timeout_ms=30_000,
     ),
     "logcat_wait": ActionSpec(
@@ -275,6 +275,8 @@ def _validate_step(
             else False
         )
     elif action == "launch_activity":
+        if "clear_logcat_before" in raw_step:
+            normalized["clear_logcat_before"] = require_bool(raw_step["clear_logcat_before"], path + ".clear_logcat_before")
         raw_act = raw_step["activity"] if "activity" in raw_step else default_activity
         if raw_act is None:
             reject(
@@ -354,7 +356,7 @@ def validate_scenario(raw: Any) -> dict[str, Any]:
     require_object_fields(
         raw,
         required=("schema_version", "scenario_id", "package_name", "steps"),
-        optional=("description", "activity", "recovery_budget_ms"),
+        optional=("description", "activity", "recovery_budget_ms", "restore_airplane_mode"),
         path="$",
     )
     if type(raw["schema_version"]) is not int or raw["schema_version"] != 1:
@@ -380,6 +382,8 @@ def validate_scenario(raw: Any) -> dict[str, Any]:
     }
     if "description" in raw:
         normalized["description"] = require_text(raw["description"], "$.description", max_len=512)
+    if "restore_airplane_mode" in raw:
+        normalized["restore_airplane_mode"] = require_bool(raw["restore_airplane_mode"], "$.restore_airplane_mode")
     if default_activity is not None:
         normalized["activity"] = default_activity
     if "recovery_budget_ms" in raw:

@@ -15,23 +15,30 @@
 核心命令行与单元测试**完全仅依赖 Python 3.11+ 标准库**，无需安装第三方包。真机执行模式需要在 `PATH` 中提供 Android `adb`（或通过 `--adb` 指定）。
 
 ```sh
-# 1. 严格校验 JSON v1 场景（不连接设备，不写任何文件）
+# 1. 从本地 APK 自动生成合法的 Scenario v1 场景文件（纯标准库解析，无需 aapt2 或真机）
+python -m droid_chaos scaffold path/to/app-release.apk --out my-scenario.json --downgrade-apk path/to/app-old.apk
+
+# 2. 严格校验 JSON v1 场景（不连接设备，不写任何文件）
 python -m droid_chaos validate examples/upgrade-and-airgap.json
 
-# 2. 运行离线确定性模拟（合成通过夹具 -> 退出码 0）
+# 3. 运行离线确定性模拟（合成通过夹具 -> 退出码 0）
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
 
-# 3. 运行离线确定性模拟（合成断网泄漏夹具 -> 退出码 1）
+# 4. 运行离线确定性模拟（合成断网泄漏夹具 -> 退出码 1）
 python -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
 
-# 4. 连接真机或模拟器 ADB 运行（需替换为本地真实 APK 与场景）
+# 5. 连接真机或模拟器 ADB 运行（需替换为本地真实 APK 与场景）
 python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
 
-# 5. 运行标准库单元测试套件
+# 6. 运行标准库单元测试套件
 python -m unittest discover -s tests -v
 ```
 
-`--out` 目标目录**必须尚不存在**（即使空目录也会被拒绝，返回退出码 `2` 与 `E_OUTPUT_EXISTS`），且其父目录必须存在。每次执行会在新目录中生成可复现的 `report.json` 与零脚本静态自包含 `report.html`。
+`scaffold` 子命令使用纯 Python 安全解析 `.apk` 压缩包内的二进制 AXML（`AndroidManifest.xml`），提取 `package`、`versionCode`、`versionName`、SDK 版本、`MAIN`+`LAUNCHER` 启动 Activity、导出组件及声明权限，并确定性地合成包含 `launch_activity` -> `airgap_enable` -> `assert_airgap` -> `trim_memory` (`RUNNING_CRITICAL`) -> `process_kill` -> `launch_activity` -> `logcat_wait` 的 Scenario v1 JSON 文件（传入较低版本的 `--downgrade-apk` 时还会自动前置 `apk_downgrade_expect_reject` 降级拦截检查）。支持可选参数 `--recovery-marker <text>` 与 `--max-recovery-ms <int>`。
+
+候选 APK 必须已安装。生成的场景在强制停止后先清空 logcat，再显式重启；默认 `Displayed` 标记只检查启动，不代表业务恢复。业务恢复应通过 `--recovery-marker` 指定应用自己的日志标记。运行器在成功或失败后都会尝试恢复原始飞行模式开关，并报告恢复失败；不会恢复各无线开关、应用数据和进程状态。设备使用前请阅读[脚手架边界说明](docs/design/contract.md#8-apk-scaffold-boundaries)。
+
+`--out` 目标路径（`run` 对应目录、`scaffold` 对应文件）**必须尚不存在**（即使空目录或已有文件也会被拒绝，返回退出码 `2` 与 `E_OUTPUT_EXISTS`），且其父目录必须存在。每次 `run` 会在新目录中生成可复现的 `report.json` 与零脚本静态自包含 `report.html`。
 
 ## Scenario v1 与支持的 9 类动作
 
@@ -75,7 +82,7 @@ python -m pip install -r requirements-mcp.txt
 python -B server.py
 ```
 
-出于安全隔离，`server.py` **仅**暴露只读工具 `droid_chaos_validate_scenario`（`read_only_hint=true`、`destructive_hint=false`、`open_world_hint=false`）。设备控制、开关飞行模式、杀进程和安装 APK 等变更动作均刻意不开放给 MCP。
+出于安全隔离，`server.py` **仅**暴露只读工具 `droid_chaos_validate_scenario` 与 `droid_chaos_inspect_apk_manifest`（`read_only_hint=true`、`destructive_hint=false`、`open_world_hint=false`）。写文件的 `scaffold` 以及设备控制、开关飞行模式、杀进程和安装 APK 等变更动作均刻意不开放给 MCP。
 
 ## 参与贡献与许可证
 

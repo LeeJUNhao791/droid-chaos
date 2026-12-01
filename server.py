@@ -1,7 +1,9 @@
-"""Optional local read-only stdio MCP adapter for droid-chaos scenario validation.
+"""Optional local read-only stdio MCP adapter for droid-chaos.
 
-Mutation and fault-injection commands (`run`, ADB transport, airgap, process kill,
-memory trim, APK install) are intentionally NOT exposed through MCP.
+Exposes only strictly read-only inspection and validation tools
+(`droid_chaos_validate_scenario`, `droid_chaos_inspect_apk_manifest`).
+Mutation and file-writing commands (`run`, `scaffold`, ADB transport,
+airgap, process kill, memory trim, APK install) are intentionally NOT exposed.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from droid_chaos.__main__ import build_validate_result
+from droid_chaos.apk_manifest import inspect_apk_manifest
+from droid_chaos.cli import build_validate_result
 from droid_chaos.errors import DroidChaosError
 
 try:
@@ -32,10 +35,15 @@ except ImportError:  # pragma: no cover - optional dependency
 
 
 TOOL_NAME = "droid_chaos_validate_scenario"
-EXPOSED_TOOLS: tuple[str, ...] = (TOOL_NAME,)
+INSPECT_TOOL_NAME = "droid_chaos_inspect_apk_manifest"
+EXPOSED_TOOLS: tuple[str, ...] = (TOOL_NAME, INSPECT_TOOL_NAME)
 TOOL_DESCRIPTION = (
     "Validate a local droid-chaos JSON v1 scenario file without executing ADB "
     "or device chaos actions. Read-only schema and invariant inspection only."
+)
+INSPECT_TOOL_DESCRIPTION = (
+    "Safely inspect a local Android .apk archive's AndroidManifest.xml (binary AXML "
+    "or text XML) without executing aapt2, ADB, or writing any files."
 )
 TOOL_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -45,6 +53,17 @@ TOOL_INPUT_SCHEMA: dict[str, Any] = {
         "scenario_path": {
             "type": "string",
             "description": "Path to a local droid-chaos JSON v1 scenario file.",
+        }
+    },
+}
+INSPECT_TOOL_INPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["apk_path"],
+    "properties": {
+        "apk_path": {
+            "type": "string",
+            "description": "Path to a local Android .apk archive.",
         }
     },
 }
@@ -83,11 +102,29 @@ def droid_chaos_validate_scenario(scenario_path: str) -> ValidationResult:
         return ValidationResult(exit_code=2, report={"error": err.to_dict()})
 
 
+def droid_chaos_inspect_apk_manifest(apk_path: str) -> ValidationResult:
+    """Inspect a local APK archive's AndroidManifest.xml strictly read-only.
+
+    Returns exit_code 0 with parsed manifest metadata on success, or exit_code 2
+    with structured error details on missing, corrupt, unsafe, or invalid APKs.
+    """
+    if not isinstance(apk_path, str):
+        raise ToolError("apk_path must be a string")
+    try:
+        manifest = inspect_apk_manifest(apk_path, require_launcher=False)
+        return ValidationResult(exit_code=0, report=manifest.to_dict())
+    except DroidChaosError as exc:
+        return ValidationResult(exit_code=2, report={"error": exc.to_dict()})
+    except OSError as exc:
+        err = DroidChaosError("E_IO", str(exc), apk_path)
+        return ValidationResult(exit_code=2, report={"error": err.to_dict()})
+
+
 def create_mcp_server(
     server_cls: Any = None,
     annotations_cls: Any = None,
 ) -> Any:
-    """Construct the read-only MCPServer instance registering only scenario validation."""
+    """Construct the read-only MCPServer instance registering read-only inspection/validation tools."""
     srv_cls = server_cls or MCPServer
     ann_cls = annotations_cls or ToolAnnotations
     if srv_cls is None or ann_cls is None:
@@ -99,6 +136,11 @@ def create_mcp_server(
     server.tool(name=TOOL_NAME, description=TOOL_DESCRIPTION, annotations=annotations)(
         droid_chaos_validate_scenario
     )
+    server.tool(
+        name=INSPECT_TOOL_NAME,
+        description=INSPECT_TOOL_DESCRIPTION,
+        annotations=annotations,
+    )(droid_chaos_inspect_apk_manifest)
     return server
 
 
