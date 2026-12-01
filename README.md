@@ -68,6 +68,8 @@ Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OU
 
 ## Scope & evidence honesty
 
+See [actual APK static cross-check and reproduction](docs/actual-apk-validation.md) for a two-sample comparison with SDK `aapt2` and the separate mock-only execution boundary.
+
 `droid-chaos` separates transport proof strictly by `execution_mode`:
 
 - **`mock_simulation` (`MockAdbTransport`):** Runs offline against deterministic synthetic fixtures (`examples/mock-device-pass.json`, `examples/mock-device-fail.json`) using a virtual clock (`timing_source="simulated_clock"`). Reports record `"is_real_device_evidence": false` and render an explicit **`MOCK SIMULATION — NOT REAL DEVICE PROOF`** banner in `report.html`. **Mock runs never prove real Android device behavior.**
