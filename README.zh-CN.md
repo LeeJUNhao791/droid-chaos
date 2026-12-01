@@ -38,6 +38,8 @@ python -m unittest discover -s tests -v
 
 候选 APK 必须已安装。生成的场景在强制停止后先清空 logcat，再显式重启；默认 `Displayed` 标记只检查启动，不代表业务恢复。业务恢复应通过 `--recovery-marker` 指定应用自己的日志标记。运行器在成功或失败后都会尝试恢复原始飞行模式开关，并报告恢复失败；不会恢复各无线开关、应用数据和进程状态。设备使用前请阅读[脚手架边界说明](docs/design/contract.md#8-apk-scaffold-boundaries)。
 
+脚手架要求存在唯一启用且导出的 `MAIN`+`LAUNCHER` Activity；没有该类入口时，允许唯一的 `MAIN`+`LEANBACK_LAUNCHER` 电视入口。缺少入口或同类入口有多个时返回 `E_SCHEMA`，不生成场景。请查看 Activity 清单，手工编写指定 `package_name` 和 `activity` 的 Scenario v1，再执行 `validate`；不会自动选择任意导出页面。
+
 `--out` 目标路径（`run` 对应目录、`scaffold` 对应文件）**必须尚不存在**（即使空目录或已有文件也会被拒绝，返回退出码 `2` 与 `E_OUTPUT_EXISTS`），且其父目录必须存在。每次 `run` 会在新目录中生成可复现的 `report.json` 与零脚本静态自包含 `report.html`。
 
 ## Scenario v1 与支持的 9 类动作

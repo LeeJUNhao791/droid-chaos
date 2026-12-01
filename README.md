@@ -38,6 +38,8 @@ python -m unittest discover -s tests -v
 
 The candidate must already be installed. Generated scenarios clear logcat before explicitly relaunching after force-stop; the default `Displayed` marker checks startup only. Supply an app-specific `--recovery-marker` to check business recovery. The runner attempts to restore the original airplane-mode flag on success or failure and reports cleanup failures; individual radios, app data and process state are not restored. See [scaffold limits](docs/design/contract.md#8-apk-scaffold-boundaries) before device use.
 
+Scaffold requires one enabled, exported `MAIN`+`LAUNCHER` activity (or, when none exists, one `MAIN`+`LEANBACK_LAUNCHER` activity). Missing or ambiguous launchers return `E_SCHEMA` without writing a scenario. Inspect the activity inventory and manually author a Scenario v1 with the intended `package_name` and `activity`, then run `validate`; arbitrary exported pages are not selected automatically.
+
 The `--out` target (directory for `run`, file for `scaffold`) **must not already exist** (even an empty directory or existing file is refused with exit code `2` and `E_OUTPUT_EXISTS`), and its parent directory must exist. Each `run` writes deterministic `report.json` and self-contained, zero-script static `report.html`.
 
 ## Scenario v1 & supported actions

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.2.0-preview.2 (unreleased)
+
+- Refuse scaffold generation when no launcher exists or multiple launchers match the preferred category, with manual Scenario v1 target-selection guidance. Keep single `MAIN`+`LAUNCHER` selection and the `MAIN`+`LEANBACK_LAUNCHER` fallback; do not guess from `DEFAULT`, MAIN-only, or arbitrary exported activities. Read-only inspection returns no selected activity for absent or ambiguous launchers.
+- Reject invalid binary AXML attribute names instead of silently dropping attributes such as `exported=false` and generating a scenario for the wrong target.
+- Add synthetic APK boundary regressions for launcher ambiguity, disabled/private components, split intent filters, activity aliases, text XML, damaged AXML, and damaged ZIP input. Static and MOCK checks do not establish device behavior or APK installability.
+
 ## v0.2.0-preview.1
 
 - Fail requested passive logcat capture on command error or timeout, including intentional crash injection; missing anomaly evidence cannot count as a clean step.
