@@ -2,11 +2,14 @@
 
 ## Unreleased
 
-## v0.2.0-preview.2 (unreleased)
+- Update `README.md`, `README.zh-CN.md`, and `SKILL.md` so offline quick-start commands run directly from extracted release source archives (with `SHA256SUMS` verification guidance, explicit creation of the `reports` parent directory, read-only activity-inventory inspection and manual Scenario v1 editing guidance for multi-launcher APKs, and separation of real-device ADB execution into its own section). ([#4](https://github.com/LeeJUNhao791/droid-chaos/pull/4))
 
-- Refuse scaffold generation when no launcher exists or multiple launchers match the preferred category, with manual Scenario v1 target-selection guidance. Keep single `MAIN`+`LAUNCHER` selection and the `MAIN`+`LEANBACK_LAUNCHER` fallback; do not guess from `DEFAULT`, MAIN-only, or arbitrary exported activities. Read-only inspection returns no selected activity for absent or ambiguous launchers.
-- Reject invalid binary AXML attribute names instead of silently dropping attributes such as `exported=false` and generating a scenario for the wrong target.
-- Add synthetic APK boundary regressions for launcher ambiguity, disabled/private components, split intent filters, activity aliases, text XML, damaged AXML, and damaged ZIP input. Static and MOCK checks do not establish device behavior or APK installability.
+## v0.2.0-preview.2 - 2026-12-01
+
+- Refuse scaffold generation when no launcher exists or multiple launchers match the preferred category, with manual Scenario v1 target-selection guidance. Keep single `MAIN`+`LAUNCHER` selection and the `MAIN`+`LEANBACK_LAUNCHER` fallback; do not guess from `DEFAULT`, MAIN-only, or arbitrary exported activities. Read-only inspection returns no selected activity for absent or ambiguous launchers. ([#3](https://github.com/LeeJUNhao791/droid-chaos/pull/3))
+- Reject invalid binary AXML attribute names instead of silently dropping attributes such as `exported=false` and generating a scenario for the wrong target. ([#3](https://github.com/LeeJUNhao791/droid-chaos/pull/3))
+- Add synthetic APK boundary regressions (`tests/test_apk_boundaries.py`) for launcher ambiguity, disabled/private components, split intent filters, activity aliases, text XML, damaged AXML, and damaged ZIP input. Static and MOCK checks do not establish device behavior or APK installability. ([#3](https://github.com/LeeJUNhao791/droid-chaos/pull/3))
+- Document a two-sample static cross-validation of Gradle debug APKs against Android SDK Build Tools 35.0.0 `aapt2 dump badging` (`docs/actual-apk-validation.md`, linked from `README.md`), with PowerShell reproduction steps. Covers static manifest parity and `MockAdbTransport` report plumbing only (`MOCK SIMULATION — NOT REAL DEVICE PROOF`); no real-device ADB runs or downgrade pairs were executed. ([#2](https://github.com/LeeJUNhao791/droid-chaos/pull/2))
 
 ## v0.2.0-preview.1
 
