@@ -60,6 +60,23 @@ python -c "import json,sys; from droid_chaos.apk_manifest import inspect_apk_man
 python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
 ```
 
+## 设备互斥租约与崩溃安全封装（`lease`）
+
+当多个 Agent 或 CI 任务共享同一台真机或模拟器时，`lease` 通过操作系统文件锁（Windows 使用 `msvcrt.locking`，POSIX 使用 `fcntl.flock`）与带 TTL 的租约元数据 JSON 实现按设备序列号的互斥调度：
+
+```sh
+# 申请 / 释放独占设备租约
+python -m droid_chaos lease acquire --serial emulator-5554 --ttl 60 --wait-timeout 10 --agent-id ci-worker-1
+python -m droid_chaos lease release --serial emulator-5554 --agent-id ci-worker-1
+
+# 封装外部探测命令（例如 edgeeval-bench device-probe --adb），提供断网恢复与 16 KB / JNI 崩溃墓碑捕获
+python -m droid_chaos lease exec --serial emulator-5554 --package com.example.app --ttl 120 --wait-timeout 10 --restore-airgap --capture-crash --out reports/lease-probe-01 -- edgeeval-bench device-probe --adb
+```
+
+- **争用与过期接管：** 当设备被其他 Agent 持有且 `--wait-timeout` 超时时返回 `E_DEVICE_BUSY`（退出码 `5`）；已过期的 TTL 租约可被原子接管。
+- **崩溃安全清理（`--restore-airgap`）：** 执行前探测 `airplane_mode_on`，无论被封装命令正常退出、非零退出还是超时，均在 `finally` 中自动恢复飞行模式状态。
+- **16 KB / JNI 崩溃墓碑捕获（`--capture-crash`）：** 执行 `adb -s <serial> logcat -d -b crash`，提取 `SIGSEGV`、`SIGABRT`、`dlopen failed` 及 `16 KB` / `ELF` 对齐加载错误（指定 `--package` 时按包名归因），并输出 `lease-report.json` 与零脚本 CSP 加固的 `lease-report.html`。
+
 ## Scenario v1 与支持的 9 类动作
 
 场景文件遵循 [docs/design/contract.md](docs/design/contract.md) 定义的严格有界 JSON v1 规范（无 BOM 的 UTF-8、`<= 1 MiB`、最大容器深度 `32`、`1..64` 个步骤、拒绝重复键与 `NaN`/`Infinity`、未知字段一律以 `E_SCHEMA` 拒绝）。
@@ -83,8 +100,9 @@ python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --ou
 | `0` | `validate` 通过，或所有混沌步骤与恢复预算均通过 | `stdout` 输出 JSON 摘要 |
 | `1` | 混沌、断网隔离、升级/降级、logcat 异常或恢复时延断言失败 | `stdout` 输出 JSON 摘要，并写出 `report.json` 与 `report.html` |
 | `2` | 参数错误、JSON/Schema/限制超限、缺少 `adb`、设备离线、APK 缺失或 `--out` 已存在 | `stderr` 输出 JSON `{"error": {"code", "message", "location"}}` |
+| `5` | 设备租约被占用（`E_DEVICE_BUSY`）且 `--wait-timeout` 超时，或尝试释放他人持有的活跃租约 | `stderr` 输出 JSON `{"error": {"code": "E_DEVICE_BUSY", ...}}` |
 
-稳定错误码：`E_ARGUMENT`、`E_JSON`、`E_LIMIT`、`E_SCHEMA`、`E_IO`、`E_OUTPUT_EXISTS`、`E_ADB_MISSING`、`E_ADB_UNAVAILABLE`。
+稳定错误码：`E_ARGUMENT`、`E_JSON`、`E_LIMIT`、`E_SCHEMA`、`E_IO`、`E_OUTPUT_EXISTS`、`E_ADB_MISSING`、`E_ADB_UNAVAILABLE`、`E_DEVICE_BUSY`。
 
 ## 适用范围与证据诚实性
 

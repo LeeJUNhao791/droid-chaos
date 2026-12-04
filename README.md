@@ -60,6 +60,23 @@ The following command changes device state. Use it only for an intended physical
 python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --out reports/device-run-01
 ```
 
+## Device Lease & Crash-Safe Wrapper (`lease`)
+
+When multiple agents or CI jobs share a physical device or emulator, `lease` enforces per-serial mutual exclusion via OS file locks (`msvcrt.locking` on Windows, `fcntl.flock` on POSIX) and TTL-bounded lease metadata JSON:
+
+```sh
+# Acquire / release an exclusive device lease
+python -m droid_chaos lease acquire --serial emulator-5554 --ttl 60 --wait-timeout 10 --agent-id ci-worker-1
+python -m droid_chaos lease release --serial emulator-5554 --agent-id ci-worker-1
+
+# Wrap an external probe (e.g. edgeeval-bench device-probe --adb) with crash-safe airgap teardown and 16 KB/JNI tombstone capture
+python -m droid_chaos lease exec --serial emulator-5554 --package com.example.app --ttl 120 --wait-timeout 10 --restore-airgap --capture-crash --out reports/lease-probe-01 -- edgeeval-bench device-probe --adb
+```
+
+- **Contention & TTL takeover:** Active leases held by another agent return `E_DEVICE_BUSY` (exit `5`) once `--wait-timeout` expires; expired TTL leases are taken over atomically.
+- **Crash-safe teardown (`--restore-airgap`):** Probes `airplane_mode_on` before execution and restores it in a `finally` block even when the wrapped command exits non-zero or times out.
+- **16 KB / JNI tombstone capture (`--capture-crash`):** Runs `adb -s <serial> logcat -d -b crash`, extracts `SIGSEGV`, `SIGABRT`, `dlopen failed`, and `16 KB` / `ELF` alignment errors (scoped to `--package` when provided), and writes `lease-report.json` + zero-script CSP-hardened `lease-report.html` into a new `--out` directory.
+
 ## Scenario v1 & supported actions
 
 Scenarios follow the strict bounded JSON v1 profile documented in [docs/design/contract.md](docs/design/contract.md) (UTF-8 without BOM, `<= 1 MiB`, max container depth `32`, `1..64` steps, no duplicate object keys, no `NaN`/`Infinity`, unknown fields rejected with `E_SCHEMA`).
@@ -83,8 +100,9 @@ Scenarios follow the strict bounded JSON v1 profile documented in [docs/design/c
 | `0` | `validate` passed, or all scenario steps & recovery budget passed | JSON summary on `stdout` |
 | `1` | Chaos, airgap, upgrade/downgrade, logcat anomaly, or recovery-latency assertion failed | JSON summary on `stdout`; `report.json` + `report.html` written |
 | `2` | Invalid arguments, JSON/schema/limit violation, missing `adb`, unavailable device, missing APK, or existing `--out` | JSON `{"error": {"code", "message", "location"}}` on `stderr` |
+| `5` | Device lease busy (`E_DEVICE_BUSY`) after `--wait-timeout` expires or release owned by another agent | JSON `{"error": {"code": "E_DEVICE_BUSY", ...}}` on `stderr` |
 
-Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OUTPUT_EXISTS`, `E_ADB_MISSING`, `E_ADB_UNAVAILABLE`.
+Stable error codes: `E_ARGUMENT`, `E_JSON`, `E_LIMIT`, `E_SCHEMA`, `E_IO`, `E_OUTPUT_EXISTS`, `E_ADB_MISSING`, `E_ADB_UNAVAILABLE`, `E_DEVICE_BUSY`.
 
 ## Scope & evidence honesty
 

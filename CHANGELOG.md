@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.0-preview.1 - 2026-12-04
+
+- Add `droid_chaos/lease.py` and `python -m droid_chaos lease acquire|release|exec` CLI subcommands using Python 3.11+ standard library only (`msvcrt.locking` on Windows, `fcntl.flock` on POSIX) with atomic lease metadata JSON, expired TTL takeover, and `E_DEVICE_BUSY` (exit code `5`).
+- Add crash-safe airgap/airplane-mode teardown (`--restore-airgap`) via `AdbTransport` and 16 KB / JNI crash tombstone extraction (`--capture-crash` + `--package` running `logcat -d -b crash` to detect `SIGSEGV`, `SIGABRT`, `dlopen failed`, and `16 KB`/`ELF` alignment errors) writing `lease-report.json` and zero-script CSP-hardened `lease-report.html`.
+- Add `tests/test_lease.py` covering lock acquisition, busy contention (`E_DEVICE_BUSY`), TTL expiry takeover, `--wait-timeout`, crash-safe teardown on failing/timed-out subprocesses, and mock `logcat -b crash` extraction.
+- Document `lease` and `edgeeval-bench device-probe --adb` integration in `README.md` and `README.zh-CN.md`.
+
 ## Unreleased
 
 - Update `README.md`, `README.zh-CN.md`, and `SKILL.md` so offline quick-start commands run directly from extracted release source archives (with `SHA256SUMS` verification guidance, explicit creation of the `reports` parent directory, read-only activity-inventory inspection and manual Scenario v1 editing guidance for multi-launcher APKs, and separation of real-device ADB execution into its own section). ([#4](https://github.com/LeeJUNhao791/droid-chaos/pull/4))

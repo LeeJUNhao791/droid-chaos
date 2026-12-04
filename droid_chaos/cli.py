@@ -8,6 +8,7 @@ import sys
 from typing import Sequence
 
 from .errors import DroidChaosError
+from .lease import acquire_lease, lease_exec, release_lease
 from .report import check_output_target, write_reports
 from .runner import run_scenario
 from .scaffold import scaffold_scenario_file
@@ -60,6 +61,36 @@ def _build_parser() -> _StrictParser:
     target_group.add_argument("--mock-fixture", help="Path to synthetic mock-device JSON fixture")
     run_cmd.add_argument("--adb", default=None, help="ADB executable path (only valid with --serial)")
     run_cmd.add_argument("--out", required=True, help="New output directory for report.json and report.html")
+
+    lease_cmd = sub.add_parser("lease", help="Manage exclusive per-device leases and crash-safe execution")
+    lease_sub = lease_cmd.add_subparsers(dest="lease_command", required=True, parser_class=_StrictParser)
+
+    lease_acq = lease_sub.add_parser("acquire", help="Acquire an exclusive device lease")
+    lease_acq.add_argument("--serial", required=True, help="Target ADB device serial")
+    lease_acq.add_argument("--ttl", type=float, default=60.0, help="Lease TTL in seconds (default: 60)")
+    lease_acq.add_argument("--wait-timeout", type=float, default=0.0, help="Seconds to wait if busy (default: 0)")
+    lease_acq.add_argument("--agent-id", default=None, help="Caller agent identifier")
+    lease_acq.add_argument("--lock-dir", default=None, help="Directory for lock and metadata files")
+
+    lease_rel = lease_sub.add_parser("release", help="Release a held device lease")
+    lease_rel.add_argument("--serial", required=True, help="Target ADB device serial")
+    lease_rel.add_argument("--agent-id", default=None, help="Caller agent identifier")
+    lease_rel.add_argument("--lock-dir", default=None, help="Directory for lock and metadata files")
+
+    lease_ex = lease_sub.add_parser("exec", help="Acquire lease, execute command, and run crash-safe teardown")
+    lease_ex.add_argument("--serial", required=True, help="Target ADB device serial")
+    lease_ex.add_argument("--package", default=None, help="Optional Android package name for crash scoping")
+    lease_ex.add_argument("--ttl", type=float, default=60.0, help="Lease TTL in seconds (default: 60)")
+    lease_ex.add_argument("--wait-timeout", type=float, default=10.0, help="Seconds to wait if busy (default: 10)")
+    lease_ex.add_argument("--agent-id", default=None, help="Caller agent identifier")
+    lease_ex.add_argument("--lock-dir", default=None, help="Directory for lock and metadata files")
+    lease_ex.add_argument("--restore-airgap", action="store_true", help="Restore airplane-mode state in finally teardown")
+    lease_ex.add_argument("--capture-crash", action="store_true", help="Capture logcat -b crash tombstones on exit")
+    lease_ex.add_argument("--out", default=None, help="New output directory for lease-report.json and lease-report.html")
+    lease_ex.add_argument("--adb", default=None, help="ADB executable path")
+    lease_ex.add_argument("--mock-fixture", default=None, help="Optional mock-device JSON fixture for offline testing")
+    lease_ex.add_argument("--cmd-timeout", type=float, default=None, help="Optional subprocess timeout in seconds")
+    lease_ex.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute under lease (prefix with --)")
     return parser
 
 
@@ -98,6 +129,49 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(result, ensure_ascii=True))
             return 0
 
+        if args.command == "lease":
+            if args.lease_command == "acquire":
+                result = acquire_lease(
+                    args.serial,
+                    ttl=args.ttl,
+                    wait_timeout=args.wait_timeout,
+                    agent_id=args.agent_id,
+                    lock_dir=args.lock_dir,
+                )
+                print(json.dumps(result, ensure_ascii=True))
+                return 0
+            if args.lease_command == "release":
+                result = release_lease(
+                    args.serial,
+                    agent_id=args.agent_id,
+                    lock_dir=args.lock_dir,
+                )
+                print(json.dumps(result, ensure_ascii=True))
+                return 0
+            if args.adb is not None and args.mock_fixture is not None:
+                raise DroidChaosError("E_ARGUMENT", "--adb cannot be combined with --mock-fixture", "arguments")
+            lease_transport: AdbTransport
+            if args.mock_fixture is not None:
+                lease_transport = MockAdbTransport.from_file(args.mock_fixture)
+            else:
+                lease_transport = SubprocessAdbTransport(args.serial, adb_bin=args.adb or "adb")
+            result = lease_exec(
+                args.serial,
+                args.cmd,
+                transport=lease_transport,
+                package_name=args.package,
+                ttl=args.ttl,
+                wait_timeout=args.wait_timeout,
+                agent_id=args.agent_id,
+                lock_dir=args.lock_dir,
+                restore_airgap=args.restore_airgap,
+                capture_crash=args.capture_crash,
+                out_dir=args.out,
+                cmd_timeout=args.cmd_timeout,
+            )
+            print(json.dumps(result, ensure_ascii=True))
+            return int(result["exit_code"])
+
         if args.adb is not None and args.mock_fixture is not None:
             raise DroidChaosError("E_ARGUMENT", "--adb cannot be combined with --mock-fixture", "arguments")
 
@@ -129,7 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(report["exit_code"])
     except DroidChaosError as exc:
         print(json.dumps({"error": exc.to_dict()}, ensure_ascii=True), file=sys.stderr)
-        return 2
+        return exc.exit_code
     except OSError as exc:
         err = DroidChaosError("E_IO", str(exc), "filesystem")
         print(json.dumps({"error": err.to_dict()}, ensure_ascii=True), file=sys.stderr)
