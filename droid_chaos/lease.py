@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -101,6 +101,12 @@ def validate_ttl(ttl: float) -> float:
     if type(ttl) not in (int, float) or not math.isfinite(ttl) or ttl <= 0 or ttl > MAX_TTL_SECONDS:
         reject("E_ARGUMENT", f"--ttl must be between 0 (exclusive) and {MAX_TTL_SECONDS}", "ttl")
     return float(ttl)
+
+
+def validate_session_id(session_id: str) -> str:
+    if not isinstance(session_id, str) or SESSION_ID_RE.fullmatch(session_id) is None:
+        reject("E_ARGUMENT", "--session-id must be an ASCII identifier (1-128 letters/digits/._-)", "session_id")
+    return session_id
 
 
 def validate_wait_timeout(wait_timeout: float) -> float:
@@ -232,78 +238,45 @@ def acquire_lease(
     agent_id: str | None = None,
     lock_dir: str | Path | None = None,
     session_id: str | None = None,
-    _protect_exec: bool = False,
+    _execution_guard: ExitStack | None = None,
 ) -> dict[str, Any]:
-    """Acquire an exclusive device lease, taking over expired leases or waiting up to wait_timeout."""
+    """Acquire a lease; an exec caller retains the OS guard until teardown ends."""
     clean_serial = validate_serial(serial)
     clean_ttl = validate_ttl(ttl)
     clean_wait = validate_wait_timeout(wait_timeout)
     clean_agent = validate_agent_id(agent_id)
+    if session_id is not None:
+        validate_session_id(session_id)
     resolved_dir = resolve_lock_dir(lock_dir)
     lock_path, meta_path = _lease_paths(clean_serial, resolved_dir)
 
     deadline = time.monotonic() + clean_wait
     while True:
-        with _os_file_lock(lock_path, retry_seconds=max(clean_wait, 0.5)):
-            now_epoch = time.time()
-            existing = _read_lease_meta(meta_path)
-            if existing is not None and _is_lease_active(existing, now_epoch):
-                holder = existing.get("agent_id")
-                if holder != clean_agent or existing.get("exec_owner"):
-                    if time.monotonic() >= deadline:
-                        raise DroidChaosError(
-                            "E_DEVICE_BUSY",
-                            (
-                                f"Device {clean_serial!r} is leased by {holder!r} "
-                                f"(pid={existing.get('pid')}, expires_at={existing.get('expires_at')})"
-                            ),
-                            "lease",
-                            exit_code=EXIT_DEVICE_BUSY,
-                        )
-                    # Release OS mutex before sleeping so the holder can release.
-                    holder_busy = True
-                else:
-                    holder_busy = False
-            else:
-                holder_busy = False
-
-            if not holder_busy:
-                took_over_expired = existing is not None and not _is_lease_active(existing, now_epoch)
-                expires_epoch = now_epoch + clean_ttl
-                lease_token = secrets.token_hex(12)
-                meta = {
-                    "serial": clean_serial,
-                    "agent_id": clean_agent,
-                    "pid": os.getpid(),
-                    "acquired_at": _utc_iso(now_epoch),
-                    "expires_at": _utc_iso(expires_epoch),
-                    "ttl_seconds": clean_ttl,
-                    "lease_token": lease_token,
-                    "session_id": session_id,
-                    "exec_owner": _protect_exec,
-                }
-                _write_lease_meta_atomic(meta_path, meta)
-                return {
-                    "status": "acquired",
-                    "serial": clean_serial,
-                    "agent_id": clean_agent,
-                    "pid": meta["pid"],
-                    "acquired_at": meta["acquired_at"],
-                    "expires_at": meta["expires_at"],
-                    "ttl_seconds": clean_ttl,
-                    "lease_token": lease_token,
-                    "took_over_expired": took_over_expired,
-                    "session_id": session_id,
-                }
-
+        with ExitStack() as attempt:
+            attempt.enter_context(_os_file_lock(lock_path.with_suffix(".exec.lock"),
+                                               retry_seconds=max(deadline - time.monotonic(), 0)))
+            with _os_file_lock(lock_path, retry_seconds=max(clean_wait, 0.5)):
+                now_epoch = time.time()
+                existing = _read_lease_meta(meta_path)
+                active = existing is not None and _is_lease_active(existing, now_epoch)
+                holder_busy = active and (existing.get("agent_id") != clean_agent or existing.get("exec_owner"))
+                if not holder_busy:
+                    took_over_expired = existing is not None and not active
+                    meta = {
+                        "serial": clean_serial, "agent_id": clean_agent, "pid": os.getpid(),
+                        "acquired_at": _utc_iso(now_epoch), "expires_at": _utc_iso(now_epoch + clean_ttl),
+                        "ttl_seconds": clean_ttl, "lease_token": secrets.token_hex(12),
+                        "session_id": session_id, "exec_owner": _execution_guard is not None,
+                    }
+                    _write_lease_meta_atomic(meta_path, meta)
+                    if _execution_guard is not None:
+                        _execution_guard.enter_context(attempt.pop_all())
+                    return {"status": "acquired", **{k: v for k, v in meta.items() if k != "exec_owner"},
+                            "took_over_expired": took_over_expired}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise DroidChaosError(
-                "E_DEVICE_BUSY",
-                f"Device {clean_serial!r} is busy and wait timeout ({clean_wait}s) expired",
-                "lease",
-                exit_code=EXIT_DEVICE_BUSY,
-            )
+            raise DroidChaosError("E_DEVICE_BUSY", f"Device {clean_serial!r} is busy and wait timeout ({clean_wait}s) expired",
+                                  "lease", exit_code=EXIT_DEVICE_BUSY)
         time.sleep(min(POLL_INTERVAL_SECONDS, remaining))
 
 
@@ -320,7 +293,7 @@ def release_lease(
     resolved_dir = resolve_lock_dir(lock_dir)
     lock_path, meta_path = _lease_paths(clean_serial, resolved_dir)
 
-    with _os_file_lock(lock_path):
+    with (nullcontext() if lease_token is not None else _os_file_lock(lock_path.with_suffix(".exec.lock"), retry_seconds=0)), _os_file_lock(lock_path):
         now_epoch = time.time()
         existing = _read_lease_meta(meta_path)
         if existing is None:
@@ -336,12 +309,6 @@ def release_lease(
         if active and existing.get("exec_owner") and lease_token is None:
             raise DroidChaosError("E_DEVICE_BUSY", "Active lease exec requires its ownership token for release", "lease", exit_code=EXIT_DEVICE_BUSY)
         if active:
-            if lease_token is not None and existing.get("lease_token") != lease_token:
-                return {
-                    "status": "skipped_different_owner",
-                    "serial": clean_serial,
-                    "released": False,
-                }
             if clean_agent is not None and existing.get("agent_id") != clean_agent:
                 raise DroidChaosError(
                     "E_DEVICE_BUSY",
@@ -527,9 +494,9 @@ def render_lease_report_html(report: dict[str, Any]) -> str:
     crash = report.get("crash_capture") or {}
     teardown = report.get("airgap_teardown") or {}
     findings = crash.get("findings") or []
-    passed = report["command_returncode"] == 0 and not report.get("command_timed_out") and not crash.get("crash_detected")
+    passed = report["exit_code"] == 0
     status_cls = "status-pass" if passed else "status-fail"
-    status_txt = "PASSED" if passed else "FAILED / CRASH DETECTED"
+    status_txt = "PASSED" if passed else "FAILED / SEE EXECUTION AND CLEANUP"
 
     finding_rows = []
     for item in findings:
@@ -567,6 +534,7 @@ def render_lease_report_html(report: dict[str, Any]) -> str:
         "</style></head><body><main>"
         f"<h1>droid-chaos lease report <span class='{status_cls}'>({esc(status_txt)})</span></h1>"
         f"<p class='muted'>Tool v{esc(str(report['tool_version']))} · Mode: <code>{esc(str(report['execution_mode']))}</code></p>"
+        f"<p>Session: <code>{esc(str(report['session_id']))}</code></p>"
         "<div class='grid'>"
         f"<div class='card'><div class='label'>Serial</div><div class='value'>{esc(str(report['serial']))}</div></div>"
         f"<div class='card'><div class='label'>Agent ID</div><div class='value'>{esc(str(report['agent_id']))}</div></div>"
@@ -577,6 +545,8 @@ def render_lease_report_html(report: dict[str, Any]) -> str:
         "</div>"
         "<h2>Crash &amp; 16 KB / JNI Tombstone Findings</h2>"
         f"{findings_html}"
+        "<h2>Execution and cleanup evidence</h2>"
+        f"<pre style='white-space:pre-wrap;overflow-wrap:anywhere'>{esc(json.dumps({'exec_error': report.get('exec_error'), 'cleanup': report['cleanup']}, indent=2, ensure_ascii=True))}</pre>"
         "</main></body></html>\n"
     )
 
@@ -653,27 +623,31 @@ def lease_exec(
             reject("E_ARGUMENT", "Sustained lease exec requires --cmd-timeout >= --duration-seconds", "cmd_timeout")
         if clean_ttl < cmd_timeout + CLEANUP_RESERVE_SECONDS:
             reject("E_ARGUMENT", "Sustained lease TTL must cover --cmd-timeout plus 75s cleanup reserve", "ttl")
-    effective_session = session_id or f"session-{uuid.uuid4().hex}"
-    if not isinstance(effective_session, str) or SESSION_ID_RE.fullmatch(effective_session) is None:
-        reject("E_ARGUMENT", "--session-id must be an ASCII identifier (1-128 letters/digits/._-)", "session_id")
+    inherited_session = os.environ.get("DROID_CHAOS_SESSION_ID")
+    if inherited_session is not None and session_id is not None and inherited_session != session_id:
+        reject("E_ARGUMENT", "--session-id differs from the enclosing lease session", "session_id")
+    effective_session = validate_session_id(session_id if session_id is not None else (
+        inherited_session if inherited_session is not None else f"session-{uuid.uuid4().hex}"))
     if out_dir is not None:
         check_output_target(out_dir)
 
-    lease_info = acquire_lease(
-        clean_serial,
-        ttl=clean_ttl,
-        wait_timeout=wait_timeout,
-        agent_id=agent_id,
-        lock_dir=lock_dir,
-        session_id=effective_session,
-        _protect_exec=True,
-    )
+    resolved_dir = resolve_lock_dir(lock_dir)
+    # Keep the OS guard through teardown, including metadata expiry or wall-clock jumps.
+    execution_guard = ExitStack()
+    try:
+        lease_info = acquire_lease(clean_serial, ttl=clean_ttl, wait_timeout=wait_timeout,
+                                   agent_id=agent_id, lock_dir=resolved_dir,
+                                   session_id=effective_session, _execution_guard=execution_guard)
+    except BaseException:
+        execution_guard.close()
+        raise
 
     initial_airplane_mode: str | None = None
     initial_probe_cmd: dict[str, Any] | None = None
     cmd_returncode = 1
     cmd_timed_out = False
     exec_error: str | None = None
+    exec_failure: dict[str, str] | None = None
     start_ms = time.monotonic() * 1000.0
     crash_capture: dict[str, Any] | None = None
     airgap_teardown: dict[str, Any] = {"requested": bool(restore_airgap)}
@@ -684,21 +658,19 @@ def lease_exec(
     try:
         if restore_airgap:
             initial_airplane_mode, initial_probe_cmd = _probe_airplane_mode(transport)
-        try:
-            completed = subprocess.run(
-                clean_cmd,
-                shell=False,
-                check=False,
-                timeout=cmd_timeout,
-                env=child_env,
-            )
-            cmd_returncode = int(completed.returncode)
-        except subprocess.TimeoutExpired:
-            cmd_returncode = 124
-            cmd_timed_out = True
-            exec_error = "command_timeout"
-        except OSError as exc:
-            raise DroidChaosError("E_IO", f"Failed to execute command {clean_cmd[0]!r}: {exc}", "cmd") from exc
+            if initial_airplane_mode is None:
+                raise DroidChaosError("E_IO", "Initial airplane-mode state unavailable; command was not started", "airgap")
+        completed = subprocess.run(clean_cmd, shell=False, check=False, timeout=cmd_timeout, env=child_env)
+        cmd_returncode = int(completed.returncode)
+    except subprocess.TimeoutExpired:
+        cmd_returncode = 124
+        cmd_timed_out = True
+        exec_error = "command_timeout"
+    except (DroidChaosError, OSError) as exc:
+        cmd_returncode = exc.exit_code if isinstance(exc, DroidChaosError) else 2
+        exec_error = str(exc)
+        exec_failure = {"session_id": effective_session, "code": exc.code if isinstance(exc, DroidChaosError) else "E_IO",
+                        "message": str(exc), "location": exc.location if isinstance(exc, DroidChaosError) else "cmd"}
     finally:
         try:
             if capture_crash:
@@ -719,6 +691,7 @@ def lease_exec(
                     if not airgap_teardown.get("restored_ok"):
                         cleanup_errors.append({"session_id": effective_session, "stage": "airgap_restore", "error": airgap_teardown.get("error", "restore_failed")})
                 except Exception as exc:
+                    airgap_teardown = {"requested": True, "restored_ok": False, "error": str(exc)}
                     cleanup_errors.append({"session_id": effective_session, "stage": "airgap_restore", "error": str(exc)})
         finally:
             try:
@@ -728,6 +701,8 @@ def lease_exec(
                     cleanup_errors.append({"session_id": effective_session, "stage": "lease_release", "error": release_info.get("status", "release_failed")})
             except Exception as exc:
                 cleanup_errors.append({"session_id": effective_session, "stage": "lease_release", "error": str(exc)})
+            finally:
+                execution_guard.close()
 
     duration_ms = round(max(time.monotonic() * 1000.0 - start_ms, 0.0), 3)
     crash_detected = bool(crash_capture and crash_capture.get("crash_detected"))
@@ -761,6 +736,7 @@ def lease_exec(
         "crash_capture": crash_capture,
         "cleanup": {"session_id": effective_session, "ok": not cleanup_errors,
                     "lease_released": release_info.get("released", False), "errors": cleanup_errors},
+        "exec_failure": exec_failure,
     }
     if exec_error is not None:
         report["exec_error"] = exec_error

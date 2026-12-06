@@ -69,13 +69,32 @@ python -m droid_chaos run path/to/your-scenario.json --serial emulator-5554 --ou
 python -m droid_chaos lease acquire --serial emulator-5554 --ttl 60 --wait-timeout 10 --agent-id ci-worker-1
 python -m droid_chaos lease release --serial emulator-5554 --agent-id ci-worker-1
 
-# 封装外部探测命令（例如 edgeeval-bench device-probe --adb），提供断网恢复与 16 KB / JNI 崩溃墓碑捕获
-python -m droid_chaos lease exec --serial emulator-5554 --package com.example.app --ttl 120 --wait-timeout 10 --restore-airgap --capture-crash --out reports/lease-probe-01 -- edgeeval-bench device-probe --adb
+# 离线封装冒烟检查；此子命令不接触设备
+python -B -m droid_chaos lease exec --serial mock-pixel-8-api34 --mock-fixture examples/mock-device-pass.json --session-id wrapper-smoke --out reports/lease-smoke -- python -B -c "print('lease child')"
 ```
 
-- **争用与过期接管：** 当设备被其他 Agent 持有且 `--wait-timeout` 超时时返回 `E_DEVICE_BUSY`（退出码 `5`）；已过期的 TTL 租约可被原子接管。
-- **崩溃安全清理（`--restore-airgap`）：** 执行前探测 `airplane_mode_on`，无论被封装命令正常退出、非零退出还是超时，均在 `finally` 中自动恢复飞行模式状态。
+- **争用与过期接管：** `--wait-timeout` 超时后返回 `E_DEVICE_BUSY`（退出码 `5`）。`lease exec` 在执行和清理全过程持有独立系统锁，即使元数据到期或系统时钟变化，也不能被同 Agent 重入或无 token 释放。进程/系统锁退出后，过期元数据才可被原子接管。所有调用者须共享 `--lock-dir`；它只协调同一宿主机，不是多主机分布式锁。
+- **崩溃安全清理（`--restore-airgap`）：** 读取初始全局飞行模式标志，在 `finally` 中尝试恢复；初始状态不可用时不启动子命令，也不猜测原状态。采集/恢复/释放错误保留在 `cleanup` 中，并让原本成功的命令变为失败。设备丢失或宿主进程被终止时，`finally` 无法保证恢复。
 - **16 KB / JNI 崩溃墓碑捕获（`--capture-crash`）：** 执行 `adb -s <serial> logcat -d -b crash`，提取 `SIGSEGV`、`SIGABRT`、`dlopen failed` 及 `16 KB` / `ELF` 对齐加载错误（指定 `--package` 时按包名归因），并输出 `lease-report.json` 与零脚本 CSP 加固的 `lease-report.html`。
+
+## 持续会话封装
+
+`lease exec --duration-seconds 300` 开启预算检查：要求有限的 `--cmd-timeout >= 300`，并且 `--ttl >= cmd-timeout + 75` 秒。75 秒覆盖有界的初始状态探测、崩溃采集、恢复操作与释放余量，是预算预留，不保证失联设备一定能清理。命令超时终止直接子进程，不管理任意孙进程。原 Scenario v1 保持不变。
+
+`--session-id` 为 1–128 个 ASCII 字母/数字/`._-`，以字母或数字开头；它写入租约元数据、执行失败与清理结果，并通过 `DROID_CHAOS_SESSION_ID` 传给子命令。EdgeEval 继承同一 ID，拒绝冲突的显式 ID。租约的命令/清理结果与结果卡的测量覆盖和质量判断分开。保留的崩溃日志可能有旧记录，共享 ID 本身不证明崩溃属于本次会话。
+
+**未来真机步骤，仅在明确获得手动启动授权后执行。** 先准备实际回环端点/ADB 转发，替换 `SERIAL`、`MODEL`、`QUANT`，并选择新输出名称。下面从 droid-chaos 根目录开始，假设两仓库为同级目录；同时设置两个模块路径，使外层封装在其他工作目录也可运行。Windows PowerShell：
+
+```powershell
+$droidRoot = (Resolve-Path .).Path
+$edgeRoot = (Resolve-Path ../edgeeval-bench).Path
+$env:PYTHONPATH = "$droidRoot$([IO.Path]::PathSeparator)$edgeRoot"
+New-Item -ItemType Directory -Path ../soak-reports -Force | Out-Null
+$reportRoot = (Resolve-Path ../soak-reports).Path
+python -B -m droid_chaos lease exec --serial SERIAL --package com.example.edgeeval --duration-seconds 300 --cmd-timeout 375 --ttl 450 --session-id physical-soak-001 --restore-airgap --capture-crash --out "$reportRoot/lease-001" -- python -B -m edgeeval device-probe --endpoint http://127.0.0.1:8080/v1/chat/completions --suite "$edgeRoot/examples/tool_call_suite.json" --adb SERIAL --package com.example.edgeeval --model MODEL --quant QUANT --duration-seconds 300 --timeout-seconds 30 --run-id physical-soak-001 --out "$reportRoot/probe-001"
+```
+
+375 秒子命令预算为 300 秒目标、进行中的请求与有界采样留出余量，仍须检查实际耗时、超出时长与超时结果，以及两窗口的 null/状态/计数。ADB 遥测不证明推理在手机上。本轮软件阶段不执行真机热测试，也未实现有界 mmap 压力应用；`trim_memory`、force-stop 与 PID 消失都不构成 OOM 证据。
 
 ## Scenario v1 与支持的 9 类动作
 

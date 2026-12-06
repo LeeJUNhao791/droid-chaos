@@ -69,13 +69,32 @@ When multiple agents or CI jobs share a physical device or emulator, `lease` enf
 python -m droid_chaos lease acquire --serial emulator-5554 --ttl 60 --wait-timeout 10 --agent-id ci-worker-1
 python -m droid_chaos lease release --serial emulator-5554 --agent-id ci-worker-1
 
-# Wrap an external probe (e.g. edgeeval-bench device-probe --adb) with crash-safe airgap teardown and 16 KB/JNI tombstone capture
-python -m droid_chaos lease exec --serial emulator-5554 --package com.example.app --ttl 120 --wait-timeout 10 --restore-airgap --capture-crash --out reports/lease-probe-01 -- edgeeval-bench device-probe --adb
+# Offline wrapper smoke test; this child does not touch a device
+python -B -m droid_chaos lease exec --serial mock-pixel-8-api34 --mock-fixture examples/mock-device-pass.json --session-id wrapper-smoke --out reports/lease-smoke -- python -B -c "print('lease child')"
 ```
 
-- **Contention & TTL takeover:** Active leases held by another agent return `E_DEVICE_BUSY` (exit `5`) once `--wait-timeout` expires; expired TTL leases are taken over atomically.
-- **Crash-safe teardown (`--restore-airgap`):** Probes `airplane_mode_on` before execution and restores it in a `finally` block even when the wrapped command exits non-zero or times out.
+- **Contention & TTL takeover:** Active leases return `E_DEVICE_BUSY` (exit `5`) once `--wait-timeout` expires. `lease exec` retains a separate OS guard through execution and teardown, including metadata expiry or clock changes; same-agent reacquisition and tokenless release cannot displace it. After the process/guard exits, expired metadata can be taken over atomically. All participants must use the same `--lock-dir`; this coordinates one host, not multiple hosts.
+- **Crash-safe teardown (`--restore-airgap`):** Reads the initial global airplane flag and attempts restoration in `finally`. An unavailable initial state prevents the child starting; it is not guessed. Capture/restoration/release errors remain visible under `cleanup` and make an otherwise successful command fail. `finally` cannot restore a lost device or a terminated host process.
 - **16 KB / JNI tombstone capture (`--capture-crash`):** Runs `adb -s <serial> logcat -d -b crash`, extracts `SIGSEGV`, `SIGABRT`, `dlopen failed`, and `16 KB` / `ELF` alignment errors (scoped to `--package` when provided), and writes `lease-report.json` + zero-script CSP-hardened `lease-report.html` into a new `--out` directory.
+
+## Sustained session wrapper
+
+`lease exec --duration-seconds 300` is an opt-in budget check: it requires a finite `--cmd-timeout >= 300` and `--ttl >= cmd-timeout + 75` seconds. The 75-second reserve covers bounded initial-state/crash/restoration operations and release overhead; it is a reserve, not a guarantee that an unavailable device can be cleaned up. The command timeout terminates the direct child; this wrapper does not manage arbitrary grandchildren. Existing scenario v1 is unchanged.
+
+`--session-id` (1–128 ASCII letters/digits/`._-`, starting alphanumeric) is recorded in lease metadata, execution failures and cleanup, and exported as `DROID_CHAOS_SESSION_ID` to the child. EdgeEval inherits it and rejects a conflicting explicit ID. The lease report's command result and cleanup status remain distinct from the card's measurement coverage/quality verdict. Retained crash buffers may contain old lines; a shared ID alone does not attribute a crash to this session.
+
+**Future physical-device recipe — run only after explicit manual start authorization.** Prepare an actual loopback endpoint/ADB forward first, replace `SERIAL`, `MODEL` and `QUANT`, and choose new output names. This example assumes the two source directories are siblings, starts from the droid-chaos root, and sets both module paths so the wrapped command works from another working directory. On Windows PowerShell:
+
+```powershell
+$droidRoot = (Resolve-Path .).Path
+$edgeRoot = (Resolve-Path ../edgeeval-bench).Path
+$env:PYTHONPATH = "$droidRoot$([IO.Path]::PathSeparator)$edgeRoot"
+New-Item -ItemType Directory -Path ../soak-reports -Force | Out-Null
+$reportRoot = (Resolve-Path ../soak-reports).Path
+python -B -m droid_chaos lease exec --serial SERIAL --package com.example.edgeeval --duration-seconds 300 --cmd-timeout 375 --ttl 450 --session-id physical-soak-001 --restore-airgap --capture-crash --out "$reportRoot/lease-001" -- python -B -m edgeeval device-probe --endpoint http://127.0.0.1:8080/v1/chat/completions --suite "$edgeRoot/examples/tool_call_suite.json" --adb SERIAL --package com.example.edgeeval --model MODEL --quant QUANT --duration-seconds 300 --timeout-seconds 30 --run-id physical-soak-001 --out "$reportRoot/probe-001"
+```
+
+The 375-second child budget allows the 300-second target, an in-flight request and bounded sampling overhead; the actual elapsed/overrun and timeout status are reported. Review null/status/count fields in both windows. ADB telemetry does not establish that inference ran on the phone. This software phase does not execute physical thermal testing or a bounded mmap pressure application. `trim_memory`, force-stop and PID disappearance are not OOM evidence.
 
 ## Scenario v1 & supported actions
 
