@@ -293,7 +293,13 @@ def release_lease(
     resolved_dir = resolve_lock_dir(lock_dir)
     lock_path, meta_path = _lease_paths(clean_serial, resolved_dir)
 
-    with (nullcontext() if lease_token is not None else _os_file_lock(lock_path.with_suffix(".exec.lock"), retry_seconds=0)), _os_file_lock(lock_path):
+    release_guard = nullcontext()
+    if lease_token is None:
+        # Metadata is only a retry hint; release authority is rechecked under both locks.
+        hint = _read_lease_meta(meta_path)
+        retry_seconds = 0 if hint and hint.get("exec_owner") else 2.0
+        release_guard = _os_file_lock(lock_path.with_suffix(".exec.lock"), retry_seconds=retry_seconds)
+    with release_guard, _os_file_lock(lock_path):
         now_epoch = time.time()
         existing = _read_lease_meta(meta_path)
         if existing is None:

@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from droid_chaos import cli
+from droid_chaos import lease as lease_module
 from droid_chaos.errors import DroidChaosError
 from droid_chaos.lease import (
     EXIT_DEVICE_BUSY,
@@ -63,6 +64,57 @@ def _make_mock_transport(
 
 
 class LeaseLockTests(unittest.TestCase):
+    def test_owner_release_waits_for_acquirer_inspection_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            acquire_lease("mock-review", agent_id="holder", ttl=60, lock_dir=tmp)
+            inspecting, proceed = threading.Event(), threading.Event()
+            releasing, released = threading.Event(), threading.Event()
+            outcomes = {}
+            original_read = lease_module._read_lease_meta
+
+            def paused_read(path):
+                if threading.current_thread().name == "lease-waiter" and not inspecting.is_set():
+                    inspecting.set()
+                    if not proceed.wait(2):
+                        raise AssertionError("Timed out waiting to finish metadata inspection")
+                return original_read(path)
+
+            def wait_for_lease():
+                try:
+                    outcomes["waiter"] = acquire_lease("mock-review", agent_id="waiter", wait_timeout=1, lock_dir=tmp)
+                except DroidChaosError as exc:
+                    outcomes["waiter_error"] = exc.code
+
+            def release_holder():
+                releasing.set()
+                try:
+                    outcomes["release"] = release_lease("mock-review", agent_id="holder", lock_dir=tmp)
+                except DroidChaosError as exc:
+                    outcomes["release_error"] = exc.code
+                finally:
+                    released.set()
+
+            waiter = threading.Thread(target=wait_for_lease, name="lease-waiter")
+            releaser = threading.Thread(target=release_holder, name="holder-release")
+            with patch("droid_chaos.lease._read_lease_meta", side_effect=paused_read):
+                waiter.start()
+                try:
+                    self.assertTrue(inspecting.wait(1))
+                    releaser.start()
+                    self.assertTrue(releasing.wait(1))
+                    self.assertFalse(released.wait(0.05), f"Owner release failed during temporary inspection: {outcomes}")
+                finally:
+                    proceed.set()
+                    if releaser.ident is not None:
+                        releaser.join(2)
+                    waiter.join(2)
+            self.assertFalse(waiter.is_alive())
+            self.assertFalse(releaser.is_alive())
+            self.assertNotIn("release_error", outcomes)
+            self.assertNotIn("waiter_error", outcomes)
+            self.assertTrue(outcomes["release"]["released"])
+            self.assertEqual(outcomes["waiter"]["agent_id"], "waiter")
+
     def test_acquire_and_release_writes_and_clears_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lock_dir = Path(tmp) / "locks"
@@ -189,26 +241,34 @@ class LeaseExecTeardownAndCrashTests(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_exec_owner_cannot_be_replaced_or_released_during_command(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            def check_owner(*args, **kwargs):
-                for metadata in Path(tmp).glob("*.json"):
-                    content = json.loads(metadata.read_text())
-                    content["expires_at"] = "2000-01-01T00:00:00.000Z"
-                    metadata.write_text(json.dumps(content))
-                for agent in ("owner", "other"):
+        for forged_hint in (False, True):
+            with self.subTest(forged_hint=forged_hint), tempfile.TemporaryDirectory() as tmp:
+                def check_owner(*args, **kwargs):
+                    for metadata in Path(tmp).glob("*.json"):
+                        content = json.loads(metadata.read_text())
+                        content["expires_at"] = "2000-01-01T00:00:00.000Z"
+                        if forged_hint:
+                            content["exec_owner"] = False
+                        metadata.write_text(json.dumps(content))
+                    for agent in ("owner", "other"):
+                        with self.assertRaises(DroidChaosError) as ctx:
+                            acquire_lease("mock-soak", agent_id=agent, lock_dir=tmp)
+                        self.assertEqual(ctx.exception.code, "E_DEVICE_BUSY")
+                    started = time.monotonic()
                     with self.assertRaises(DroidChaosError) as ctx:
-                        acquire_lease("mock-soak", agent_id=agent, lock_dir=tmp)
+                        release_lease("mock-soak", agent_id="owner", lock_dir=tmp)
                     self.assertEqual(ctx.exception.code, "E_DEVICE_BUSY")
-                with self.assertRaises(DroidChaosError):
-                    release_lease("mock-soak", agent_id="owner", lock_dir=tmp)
-                return type("Completed", (), {"returncode": 0})()
+                    self.assertLess(time.monotonic() - started, 2.5)
+                    wrong_token = release_lease("mock-soak", agent_id="owner", lock_dir=tmp, lease_token="wrong-token")
+                    self.assertFalse(wrong_token["released"])
+                    return type("Completed", (), {"returncode": 0})()
 
-            with patch("droid_chaos.lease.subprocess.run", side_effect=check_owner):
-                result = lease_exec("mock-soak", [sys.executable, "-c", "pass"],
-                                    transport=_make_mock_transport("mock-soak"), agent_id="owner",
-                                    session_id="owner-session", duration_seconds=300, cmd_timeout=345, ttl=420,
-                                    lock_dir=tmp)
-            self.assertTrue(result["lease_released"])
+                with patch("droid_chaos.lease.subprocess.run", side_effect=check_owner):
+                    result = lease_exec("mock-soak", [sys.executable, "-c", "pass"],
+                                        transport=_make_mock_transport("mock-soak"), agent_id="owner",
+                                        session_id="owner-session", duration_seconds=300, cmd_timeout=345, ttl=420,
+                                        lock_dir=tmp)
+                self.assertTrue(result["lease_released"])
 
     def test_initial_probe_exception_and_spawn_error_leave_failure_reports(self) -> None:
         for stage in ("initial", "spawn"):

@@ -74,6 +74,7 @@ python -B -m droid_chaos lease exec --serial mock-pixel-8-api34 --mock-fixture e
 ```
 
 - **争用与过期接管：** `--wait-timeout` 超时后返回 `E_DEVICE_BUSY`（退出码 `5`）。`lease exec` 在执行和清理全过程持有独立系统锁，即使元数据到期或系统时钟变化，也不能被同 Agent 重入或无 token 释放。进程/系统锁退出后，过期元数据才可被原子接管。所有调用者须共享 `--lock-dir`；它只协调同一宿主机，不是多主机分布式锁。
+- 普通持有者释放时，可等待最多 2 秒，让其他申请者完成临时检查。执行租约的无 token 系统锁检查保持立即返回；初次读取的元数据只决定重试时间，释放权限仍在持有两把锁后重新核对。
 - **崩溃安全清理（`--restore-airgap`）：** 读取初始全局飞行模式标志，在 `finally` 中尝试恢复；初始状态不可用时不启动子命令，也不猜测原状态。采集/恢复/释放错误保留在 `cleanup` 中，并让原本成功的命令变为失败。设备丢失或宿主进程被终止时，`finally` 无法保证恢复。
 - **16 KB / JNI 崩溃墓碑捕获（`--capture-crash`）：** 执行 `adb -s <serial> logcat -d -b crash`，提取 `SIGSEGV`、`SIGABRT`、`dlopen failed` 及 `16 KB` / `ELF` 对齐加载错误（指定 `--package` 时按包名归因），并输出 `lease-report.json` 与零脚本 CSP 加固的 `lease-report.html`。
 

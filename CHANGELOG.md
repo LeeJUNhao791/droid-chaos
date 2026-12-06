@@ -2,6 +2,7 @@
 
 ## Unreleased — v0.4.0-preview.1 candidate
 
+- Let ordinary holders wait out a temporary acquisition inspection guard when releasing, while preserving fail-fast tokenless checks for execution metadata, bounded retries, native execution exclusion and token validation.
 - Add opt-in sustained `lease exec` duration budgeting: require a finite child timeout and TTL covering that timeout plus 75 seconds for initial probing/cleanup. Retain an OS execution guard through teardown, even across metadata expiry/clock changes, without blocking a prior holder's release while waiting.
 - Propagate a shared session ID to lease metadata, child environment, execution failures and cleanup. Preserve reports for initial-state/spawn errors and record cleanup failures; unavailable initial airplane state is no longer guessed or treated as a successful restoration.
 - Document working source-module commands and a future manual-start physical-device recipe. Software/mock tests are not OOM, physical thermal or device validation.

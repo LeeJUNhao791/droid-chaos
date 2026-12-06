@@ -74,6 +74,7 @@ python -B -m droid_chaos lease exec --serial mock-pixel-8-api34 --mock-fixture e
 ```
 
 - **Contention & TTL takeover:** Active leases return `E_DEVICE_BUSY` (exit `5`) once `--wait-timeout` expires. `lease exec` retains a separate OS guard through execution and teardown, including metadata expiry or clock changes; same-agent reacquisition and tokenless release cannot displace it. After the process/guard exits, expired metadata can be taken over atomically. All participants must use the same `--lock-dir`; this coordinates one host, not multiple hosts.
+- Ordinary-owner release can wait up to 2 seconds for another acquirer's temporary inspection guard. Execution metadata keeps the tokenless guard check immediate; the initial metadata read only chooses retry timing, and release authority is rechecked under both locks.
 - **Crash-safe teardown (`--restore-airgap`):** Reads the initial global airplane flag and attempts restoration in `finally`. An unavailable initial state prevents the child starting; it is not guessed. Capture/restoration/release errors remain visible under `cleanup` and make an otherwise successful command fail. `finally` cannot restore a lost device or a terminated host process.
 - **16 KB / JNI tombstone capture (`--capture-crash`):** Runs `adb -s <serial> logcat -d -b crash`, extracts `SIGSEGV`, `SIGABRT`, `dlopen failed`, and `16 KB` / `ELF` alignment errors (scoped to `--package` when provided), and writes `lease-report.json` + zero-script CSP-hardened `lease-report.html` into a new `--out` directory.
 
