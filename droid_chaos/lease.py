@@ -8,6 +8,7 @@ import errno
 import hashlib
 import html
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from typing import Any, Iterator, Sequence
 
 from . import __version__
@@ -37,6 +39,8 @@ MAX_AGENT_ID_LEN = 128
 MAX_FINDINGS = 50
 MAX_EXCERPT_CHARS = 512
 POLL_INTERVAL_SECONDS = 0.05
+CLEANUP_RESERVE_SECONDS = 75.0
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", re.ASCII)
 
 SIGSEGV_RE = re.compile(r"\bFatal signal\s+11\b|\bSIGSEGV\b", re.IGNORECASE)
 SIGABRT_RE = re.compile(r"\bFatal signal\s+6\b|\bSIGABRT\b|\bAbort message:", re.IGNORECASE)
@@ -94,7 +98,7 @@ def validate_agent_id(agent_id: str | None) -> str:
 
 def validate_ttl(ttl: float) -> float:
     """Validate positive lease TTL in seconds."""
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0 or ttl > MAX_TTL_SECONDS:
+    if type(ttl) not in (int, float) or not math.isfinite(ttl) or ttl <= 0 or ttl > MAX_TTL_SECONDS:
         reject("E_ARGUMENT", f"--ttl must be between 0 (exclusive) and {MAX_TTL_SECONDS}", "ttl")
     return float(ttl)
 
@@ -104,6 +108,7 @@ def validate_wait_timeout(wait_timeout: float) -> float:
     if (
         isinstance(wait_timeout, bool)
         or not isinstance(wait_timeout, (int, float))
+        or not math.isfinite(wait_timeout)
         or wait_timeout < 0
         or wait_timeout > MAX_WAIT_TIMEOUT_SECONDS
     ):
@@ -226,6 +231,8 @@ def acquire_lease(
     wait_timeout: float = 0.0,
     agent_id: str | None = None,
     lock_dir: str | Path | None = None,
+    session_id: str | None = None,
+    _protect_exec: bool = False,
 ) -> dict[str, Any]:
     """Acquire an exclusive device lease, taking over expired leases or waiting up to wait_timeout."""
     clean_serial = validate_serial(serial)
@@ -242,7 +249,7 @@ def acquire_lease(
             existing = _read_lease_meta(meta_path)
             if existing is not None and _is_lease_active(existing, now_epoch):
                 holder = existing.get("agent_id")
-                if holder != clean_agent:
+                if holder != clean_agent or existing.get("exec_owner"):
                     if time.monotonic() >= deadline:
                         raise DroidChaosError(
                             "E_DEVICE_BUSY",
@@ -272,6 +279,8 @@ def acquire_lease(
                     "expires_at": _utc_iso(expires_epoch),
                     "ttl_seconds": clean_ttl,
                     "lease_token": lease_token,
+                    "session_id": session_id,
+                    "exec_owner": _protect_exec,
                 }
                 _write_lease_meta_atomic(meta_path, meta)
                 return {
@@ -284,6 +293,7 @@ def acquire_lease(
                     "ttl_seconds": clean_ttl,
                     "lease_token": lease_token,
                     "took_over_expired": took_over_expired,
+                    "session_id": session_id,
                 }
 
         remaining = deadline - time.monotonic()
@@ -321,6 +331,10 @@ def release_lease(
             }
 
         active = _is_lease_active(existing, now_epoch)
+        if lease_token is not None and existing.get("lease_token") != lease_token:
+            return {"status": "skipped_different_owner", "serial": clean_serial, "released": False}
+        if active and existing.get("exec_owner") and lease_token is None:
+            raise DroidChaosError("E_DEVICE_BUSY", "Active lease exec requires its ownership token for release", "lease", exit_code=EXIT_DEVICE_BUSY)
         if active:
             if lease_token is not None and existing.get("lease_token") != lease_token:
                 return {
@@ -622,41 +636,61 @@ def lease_exec(
     capture_crash: bool = False,
     out_dir: str | Path | None = None,
     cmd_timeout: float | None = None,
+    duration_seconds: float | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Acquire device lease, run command with shell=False, perform crash-safe teardown, and optionally report."""
     clean_serial = validate_serial(serial)
     clean_pkg = validate_package_name(package_name)
     clean_cmd = _validate_exec_command(cmd)
+    clean_ttl = validate_ttl(ttl)
+    if cmd_timeout is not None and (type(cmd_timeout) not in (int, float) or not math.isfinite(cmd_timeout) or not 0 < cmd_timeout <= MAX_TTL_SECONDS):
+        reject("E_ARGUMENT", "--cmd-timeout must be finite and positive (at most 86400s)", "cmd_timeout")
+    if duration_seconds is not None:
+        if type(duration_seconds) not in (int, float) or not math.isfinite(duration_seconds) or not 0 < duration_seconds <= 3600:
+            reject("E_ARGUMENT", "--duration-seconds must be finite and in (0, 3600]", "duration_seconds")
+        if cmd_timeout is None or cmd_timeout < duration_seconds:
+            reject("E_ARGUMENT", "Sustained lease exec requires --cmd-timeout >= --duration-seconds", "cmd_timeout")
+        if clean_ttl < cmd_timeout + CLEANUP_RESERVE_SECONDS:
+            reject("E_ARGUMENT", "Sustained lease TTL must cover --cmd-timeout plus 75s cleanup reserve", "ttl")
+    effective_session = session_id or f"session-{uuid.uuid4().hex}"
+    if not isinstance(effective_session, str) or SESSION_ID_RE.fullmatch(effective_session) is None:
+        reject("E_ARGUMENT", "--session-id must be an ASCII identifier (1-128 letters/digits/._-)", "session_id")
     if out_dir is not None:
         check_output_target(out_dir)
 
     lease_info = acquire_lease(
         clean_serial,
-        ttl=ttl,
+        ttl=clean_ttl,
         wait_timeout=wait_timeout,
         agent_id=agent_id,
         lock_dir=lock_dir,
+        session_id=effective_session,
+        _protect_exec=True,
     )
 
     initial_airplane_mode: str | None = None
     initial_probe_cmd: dict[str, Any] | None = None
-    if restore_airgap:
-        initial_airplane_mode, initial_probe_cmd = _probe_airplane_mode(transport)
-
     cmd_returncode = 1
     cmd_timed_out = False
     exec_error: str | None = None
     start_ms = time.monotonic() * 1000.0
     crash_capture: dict[str, Any] | None = None
     airgap_teardown: dict[str, Any] = {"requested": bool(restore_airgap)}
+    cleanup_errors: list[dict[str, str]] = []
+    release_info: dict[str, Any] = {"released": False}
+    child_env = dict(os.environ, DROID_CHAOS_SESSION_ID=effective_session)
 
     try:
+        if restore_airgap:
+            initial_airplane_mode, initial_probe_cmd = _probe_airplane_mode(transport)
         try:
             completed = subprocess.run(
                 clean_cmd,
                 shell=False,
                 check=False,
                 timeout=cmd_timeout,
+                env=child_env,
             )
             cmd_returncode = int(completed.returncode)
         except subprocess.TimeoutExpired:
@@ -666,30 +700,42 @@ def lease_exec(
         except OSError as exc:
             raise DroidChaosError("E_IO", f"Failed to execute command {clean_cmd[0]!r}: {exc}", "cmd") from exc
     finally:
-        if capture_crash:
-            crash_capture = _capture_crash_tombstones(transport, clean_pkg)
-        if restore_airgap:
-            restore_enable = initial_airplane_mode == "1"
-            teardown_res = _restore_airgap_state(transport, enable=restore_enable)
-            airgap_teardown = {
-                "requested": True,
-                "initial_airplane_mode": initial_airplane_mode,
-                "initial_probe_command": initial_probe_cmd,
-                **teardown_res,
-            }
-        release_info = release_lease(
-            clean_serial,
-            agent_id=lease_info["agent_id"],
-            lock_dir=lock_dir,
-            lease_token=lease_info["lease_token"],
-        )
+        try:
+            if capture_crash:
+                try:
+                    crash_capture = _capture_crash_tombstones(transport, clean_pkg)
+                    if not crash_capture.get("command_ok"):
+                        cleanup_errors.append({"session_id": effective_session, "stage": "crash_capture", "error": "capture_unavailable"})
+                except Exception as exc:
+                    cleanup_errors.append({"session_id": effective_session, "stage": "crash_capture", "error": str(exc)})
+            if restore_airgap:
+                try:
+                    if initial_airplane_mode is None:
+                        airgap_teardown = {"requested": True, "restored_ok": False, "error": "initial_state_unavailable"}
+                    else:
+                        airgap_teardown = {"requested": True, "initial_airplane_mode": initial_airplane_mode,
+                                           "initial_probe_command": initial_probe_cmd,
+                                           **_restore_airgap_state(transport, enable=initial_airplane_mode == "1")}
+                    if not airgap_teardown.get("restored_ok"):
+                        cleanup_errors.append({"session_id": effective_session, "stage": "airgap_restore", "error": airgap_teardown.get("error", "restore_failed")})
+                except Exception as exc:
+                    cleanup_errors.append({"session_id": effective_session, "stage": "airgap_restore", "error": str(exc)})
+        finally:
+            try:
+                release_info = release_lease(clean_serial, agent_id=lease_info["agent_id"], lock_dir=lock_dir,
+                                             lease_token=lease_info["lease_token"])
+                if not release_info.get("released"):
+                    cleanup_errors.append({"session_id": effective_session, "stage": "lease_release", "error": release_info.get("status", "release_failed")})
+            except Exception as exc:
+                cleanup_errors.append({"session_id": effective_session, "stage": "lease_release", "error": str(exc)})
 
     duration_ms = round(max(time.monotonic() * 1000.0 - start_ms, 0.0), 3)
     crash_detected = bool(crash_capture and crash_capture.get("crash_detected"))
-    exit_code = cmd_returncode if cmd_returncode != 0 else (1 if crash_detected else 0)
+    exit_code = cmd_returncode if cmd_returncode != 0 else (1 if crash_detected or cleanup_errors else 0)
 
     report: dict[str, Any] = {
         "schema_version": 1,
+        "session_id": effective_session,
         "report_kind": "droid_chaos_lease_report",
         "tool_version": __version__,
         "execution_mode": transport.execution_mode,
@@ -707,9 +753,14 @@ def lease_exec(
             "ttl_seconds": lease_info["ttl_seconds"],
             "took_over_expired": lease_info["took_over_expired"],
             "released": release_info.get("released", False),
+            "declared_duration_seconds": duration_seconds,
+            "command_timeout_seconds": cmd_timeout,
+            "cleanup_reserve_seconds": CLEANUP_RESERVE_SECONDS if duration_seconds is not None else None,
         },
         "airgap_teardown": airgap_teardown,
         "crash_capture": crash_capture,
+        "cleanup": {"session_id": effective_session, "ok": not cleanup_errors,
+                    "lease_released": release_info.get("released", False), "errors": cleanup_errors},
     }
     if exec_error is not None:
         report["exec_error"] = exec_error
@@ -720,6 +771,7 @@ def lease_exec(
 
     return {
         "status": "passed" if exit_code == 0 else "failed",
+        "session_id": effective_session,
         "exit_code": exit_code,
         "serial": clean_serial,
         "agent_id": lease_info["agent_id"],
@@ -728,5 +780,6 @@ def lease_exec(
         "crash_detected": crash_detected,
         "airgap_restored": airgap_teardown.get("restored_ok") if restore_airgap else None,
         "lease_released": release_info.get("released", False),
+        "cleanup_ok": not cleanup_errors,
         **written,
     }

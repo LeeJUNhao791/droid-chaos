@@ -90,6 +90,8 @@ def _build_parser() -> _StrictParser:
     lease_ex.add_argument("--adb", default=None, help="ADB executable path")
     lease_ex.add_argument("--mock-fixture", default=None, help="Optional mock-device JSON fixture for offline testing")
     lease_ex.add_argument("--cmd-timeout", type=float, default=None, help="Optional subprocess timeout in seconds")
+    lease_ex.add_argument("--duration-seconds", type=float, default=None, help="Declare sustained duration; requires command timeout >= duration and TTL >= command timeout + 75s cleanup")
+    lease_ex.add_argument("--session-id", default=None, help="Shared ASCII ID exported to the child as DROID_CHAOS_SESSION_ID")
     lease_ex.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute under lease (prefix with --)")
     return parser
 
@@ -168,6 +170,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_crash=args.capture_crash,
                 out_dir=args.out,
                 cmd_timeout=args.cmd_timeout,
+                duration_seconds=args.duration_seconds,
+                session_id=args.session_id,
             )
             print(json.dumps(result, ensure_ascii=True))
             return int(result["exit_code"])
