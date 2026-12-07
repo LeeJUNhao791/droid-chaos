@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import uuid
 from typing import Sequence
 
 from .errors import DroidChaosError
@@ -90,6 +92,8 @@ def _build_parser() -> _StrictParser:
     lease_ex.add_argument("--adb", default=None, help="ADB executable path")
     lease_ex.add_argument("--mock-fixture", default=None, help="Optional mock-device JSON fixture for offline testing")
     lease_ex.add_argument("--cmd-timeout", type=float, default=None, help="Optional subprocess timeout in seconds")
+    lease_ex.add_argument("--duration-seconds", type=float, default=None, help="Declare sustained duration; requires command timeout >= duration and TTL >= command timeout + 75s cleanup")
+    lease_ex.add_argument("--session-id", default=None, help="Shared ASCII ID exported to the child as DROID_CHAOS_SESSION_ID")
     lease_ex.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute under lease (prefix with --)")
     return parser
 
@@ -111,6 +115,7 @@ def build_validate_result(scenario_path: str) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
+    failure_session = os.environ.get("DROID_CHAOS_SESSION_ID")
     try:
         args = parser.parse_args(argv)
         if args.command == "validate":
@@ -150,6 +155,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.adb is not None and args.mock_fixture is not None:
                 raise DroidChaosError("E_ARGUMENT", "--adb cannot be combined with --mock-fixture", "arguments")
+            if args.session_id is None:
+                args.session_id = failure_session if failure_session is not None else f"session-{uuid.uuid4().hex}"
+            failure_session = failure_session if failure_session is not None else args.session_id
             lease_transport: AdbTransport
             if args.mock_fixture is not None:
                 lease_transport = MockAdbTransport.from_file(args.mock_fixture)
@@ -168,6 +176,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_crash=args.capture_crash,
                 out_dir=args.out,
                 cmd_timeout=args.cmd_timeout,
+                duration_seconds=args.duration_seconds,
+                session_id=args.session_id,
             )
             print(json.dumps(result, ensure_ascii=True))
             return int(result["exit_code"])
@@ -202,7 +212,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(output, ensure_ascii=True))
         return int(report["exit_code"])
     except DroidChaosError as exc:
-        print(json.dumps({"error": exc.to_dict()}, ensure_ascii=True), file=sys.stderr)
+        error = {"error": exc.to_dict()}
+        if failure_session is not None:
+            error["session_id"] = failure_session
+        print(json.dumps(error, ensure_ascii=True), file=sys.stderr)
         return exc.exit_code
     except OSError as exc:
         err = DroidChaosError("E_IO", str(exc), "filesystem")

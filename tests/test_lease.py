@@ -11,8 +11,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from droid_chaos import cli
+from droid_chaos import lease as lease_module
 from droid_chaos.errors import DroidChaosError
 from droid_chaos.lease import (
     EXIT_DEVICE_BUSY,
@@ -62,6 +64,57 @@ def _make_mock_transport(
 
 
 class LeaseLockTests(unittest.TestCase):
+    def test_owner_release_waits_for_acquirer_inspection_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            acquire_lease("mock-review", agent_id="holder", ttl=60, lock_dir=tmp)
+            inspecting, proceed = threading.Event(), threading.Event()
+            releasing, released = threading.Event(), threading.Event()
+            outcomes = {}
+            original_read = lease_module._read_lease_meta
+
+            def paused_read(path):
+                if threading.current_thread().name == "lease-waiter" and not inspecting.is_set():
+                    inspecting.set()
+                    if not proceed.wait(2):
+                        raise AssertionError("Timed out waiting to finish metadata inspection")
+                return original_read(path)
+
+            def wait_for_lease():
+                try:
+                    outcomes["waiter"] = acquire_lease("mock-review", agent_id="waiter", wait_timeout=1, lock_dir=tmp)
+                except DroidChaosError as exc:
+                    outcomes["waiter_error"] = exc.code
+
+            def release_holder():
+                releasing.set()
+                try:
+                    outcomes["release"] = release_lease("mock-review", agent_id="holder", lock_dir=tmp)
+                except DroidChaosError as exc:
+                    outcomes["release_error"] = exc.code
+                finally:
+                    released.set()
+
+            waiter = threading.Thread(target=wait_for_lease, name="lease-waiter")
+            releaser = threading.Thread(target=release_holder, name="holder-release")
+            with patch("droid_chaos.lease._read_lease_meta", side_effect=paused_read):
+                waiter.start()
+                try:
+                    self.assertTrue(inspecting.wait(1))
+                    releaser.start()
+                    self.assertTrue(releasing.wait(1))
+                    self.assertFalse(released.wait(0.05), f"Owner release failed during temporary inspection: {outcomes}")
+                finally:
+                    proceed.set()
+                    if releaser.ident is not None:
+                        releaser.join(2)
+                    waiter.join(2)
+            self.assertFalse(waiter.is_alive())
+            self.assertFalse(releaser.is_alive())
+            self.assertNotIn("release_error", outcomes)
+            self.assertNotIn("waiter_error", outcomes)
+            self.assertTrue(outcomes["release"]["released"])
+            self.assertEqual(outcomes["waiter"]["agent_id"], "waiter")
+
     def test_acquire_and_release_writes_and_clears_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lock_dir = Path(tmp) / "locks"
@@ -164,6 +217,134 @@ class LeaseLockTests(unittest.TestCase):
 
 
 class LeaseExecTeardownAndCrashTests(unittest.TestCase):
+    def test_waiting_exec_allows_existing_holder_to_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            acquire_lease("mock-soak", agent_id="first", lock_dir=tmp)
+            errors = []
+
+            def release_first():
+                time.sleep(0.08)
+                try:
+                    release_lease("mock-soak", agent_id="first", lock_dir=tmp)
+                except Exception as exc:
+                    errors.append(str(exc))
+
+            thread = threading.Thread(target=release_first)
+            thread.start()
+            self.addCleanup(thread.join)
+            try:
+                result = lease_exec("mock-soak", [sys.executable, "-c", "pass"], transport=_make_mock_transport("mock-soak"),
+                                    agent_id="second", lock_dir=tmp, wait_timeout=0.5)
+            except DroidChaosError as exc:
+                self.fail(f"Waiting exec prevented the existing owner releasing: {exc}; {errors}")
+            self.assertTrue(result["lease_released"])
+            self.assertEqual(errors, [])
+
+    def test_exec_owner_cannot_be_replaced_or_released_during_command(self) -> None:
+        for forged_hint in (False, True):
+            with self.subTest(forged_hint=forged_hint), tempfile.TemporaryDirectory() as tmp:
+                def check_owner(*args, **kwargs):
+                    for metadata in Path(tmp).glob("*.json"):
+                        content = json.loads(metadata.read_text())
+                        content["expires_at"] = "2000-01-01T00:00:00.000Z"
+                        if forged_hint:
+                            content["exec_owner"] = False
+                        metadata.write_text(json.dumps(content))
+                    for agent in ("owner", "other"):
+                        with self.assertRaises(DroidChaosError) as ctx:
+                            acquire_lease("mock-soak", agent_id=agent, lock_dir=tmp)
+                        self.assertEqual(ctx.exception.code, "E_DEVICE_BUSY")
+                    started = time.monotonic()
+                    with self.assertRaises(DroidChaosError) as ctx:
+                        release_lease("mock-soak", agent_id="owner", lock_dir=tmp)
+                    self.assertEqual(ctx.exception.code, "E_DEVICE_BUSY")
+                    self.assertLess(time.monotonic() - started, 2.5)
+                    wrong_token = release_lease("mock-soak", agent_id="owner", lock_dir=tmp, lease_token="wrong-token")
+                    self.assertFalse(wrong_token["released"])
+                    return type("Completed", (), {"returncode": 0})()
+
+                with patch("droid_chaos.lease.subprocess.run", side_effect=check_owner):
+                    result = lease_exec("mock-soak", [sys.executable, "-c", "pass"],
+                                        transport=_make_mock_transport("mock-soak"), agent_id="owner",
+                                        session_id="owner-session", duration_seconds=300, cmd_timeout=345, ttl=420,
+                                        lock_dir=tmp)
+                self.assertTrue(result["lease_released"])
+
+    def test_initial_probe_exception_and_spawn_error_leave_failure_reports(self) -> None:
+        for stage in ("initial", "spawn"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
+                target = "droid_chaos.lease._probe_airplane_mode" if stage == "initial" else "droid_chaos.lease.subprocess.run"
+                error = DroidChaosError("E_IO", "initial probe failed", "airgap") if stage == "initial" else OSError("spawn failed")
+                with patch(target, side_effect=error):
+                    try:
+                        result = lease_exec("mock-soak", [sys.executable, "-c", "pass"],
+                                            transport=_make_mock_transport("mock-soak"), restore_airgap=stage == "initial",
+                                            session_id="failure-session", lock_dir=Path(tmp) / "locks", out_dir=Path(tmp) / "out")
+                    except Exception as exc:
+                        self.fail(f"Expected retained failure report and cleanup, got {exc}")
+                self.assertNotEqual(result["exit_code"], 0)
+                self.assertTrue(result["lease_released"])
+                report = json.loads((Path(tmp) / "out" / "lease-report.json").read_text())
+                self.assertEqual(report["session_id"], "failure-session")
+                self.assertIn("failed", report["exec_error"])
+
+    def test_cleanup_exception_still_releases_and_records_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("droid_chaos.lease._capture_crash_tombstones", side_effect=DroidChaosError("E_IO", "capture failed", "crash")):
+                result = lease_exec("mock-soak", [sys.executable, "-c", "pass"],
+                                    transport=_make_mock_transport("mock-soak"), capture_crash=True,
+                                    session_id="cleanup-session", lock_dir=Path(tmp) / "locks", out_dir=Path(tmp) / "out")
+            self.assertEqual(result["exit_code"], 1)
+            self.assertTrue(result["lease_released"])
+            report = json.loads((Path(tmp) / "out" / "lease-report.json").read_text())
+            self.assertEqual(report["cleanup"]["session_id"], "cleanup-session")
+            self.assertFalse(report["cleanup"]["ok"])
+            self.assertIn("capture failed", report["cleanup"]["errors"][0]["error"])
+
+    def test_sustained_cli_session_env_report_and_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "fixture.json"
+            fixture.write_text(json.dumps({"schema_version": 1, "fixture_kind": "synthetic_mock_device",
+                                           "serial": "mock-soak", "command_rules": []}), encoding="utf-8")
+            child = root / "child.json"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = cli.main(["lease", "exec", "--serial", "mock-soak", "--mock-fixture", str(fixture),
+                               "--duration-seconds", "300", "--cmd-timeout", "345", "--ttl", "420",
+                               "--session-id", "soak-session", "--lock-dir", str(root / "locks"),
+                               "--out", str(root / "out"), "--", sys.executable, "-c",
+                               "import os,json,pathlib,sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(session_id=os.environ['DROID_CHAOS_SESSION_ID'])))",
+                               str(child)])
+            self.assertEqual(rc, 0, stderr.getvalue())
+            self.assertEqual(json.loads(child.read_text())["session_id"], "soak-session")
+            report = json.loads((root / "out" / "lease-report.json").read_text())
+            self.assertEqual(report["session_id"], "soak-session")
+            self.assertEqual(report["cleanup"]["session_id"], "soak-session")
+            self.assertTrue(report["cleanup"]["lease_released"])
+            self.assertEqual(report["lease"]["cleanup_reserve_seconds"], 75)
+            self.assertEqual(list((root / "locks").glob("*.json")), [])
+
+    def test_sustained_budget_rejects_before_child_and_finite_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "ran"
+            command = [sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", str(marker)]
+            for opts in ({"duration_seconds": 300, "ttl": 60, "cmd_timeout": 345},
+                         {"duration_seconds": 300, "ttl": 420, "cmd_timeout": 299},
+                         {"duration_seconds": 300, "ttl": 420},
+                         {"duration_seconds": float("nan")},
+                         {"duration_seconds": True},
+                         {"ttl": float("nan")},
+                         {"cmd_timeout": float("inf")}):
+                with self.subTest(opts=opts), self.assertRaises(DroidChaosError):
+                    lease_exec("mock-soak", command, transport=_make_mock_transport("mock-soak"),
+                               lock_dir=Path(tmp) / "locks", **opts)
+            self.assertFalse(marker.exists())
+            for bad_id in ("", False, "bad id"):
+                with self.subTest(session_id=bad_id), self.assertRaises(DroidChaosError):
+                    lease_exec("mock-soak", command, transport=_make_mock_transport("mock-soak"),
+                               session_id=bad_id, lock_dir=Path(tmp) / "locks")
+
     def test_crash_safe_teardown_restores_airgap_on_failing_subprocess(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lock_dir = Path(tmp) / "locks"
@@ -279,7 +460,7 @@ class LeaseExecTeardownAndCrashTests(unittest.TestCase):
         self.assertEqual(parsed["category_counts"]["sigabrt"], 1)
         self.assertEqual(parsed["category_counts"]["dlopen_failed"], 1)
 
-    def test_cli_lease_exec_with_mock_fixture(self) -> None:
+    def test_cli_lease_exec_missing_initial_state_fails_with_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             fixture_path = tmp_path / "mock.json"
@@ -313,11 +494,12 @@ class LeaseExecTeardownAndCrashTests(unittest.TestCase):
                         "print('ok')",
                     ]
                 )
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 2)
             payload = json.loads(stdout_buf.getvalue())
-            self.assertEqual(payload["status"], "passed")
+            self.assertEqual(payload["status"], "failed")
             self.assertTrue(payload["lease_released"])
-            self.assertTrue(payload["airgap_restored"])
+            self.assertFalse(payload["airgap_restored"])
+            self.assertFalse(payload["cleanup_ok"])
 
 
 if __name__ == "__main__":
