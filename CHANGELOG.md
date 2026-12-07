@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v0.4.0-preview.1 candidate
+## v0.4.0-preview.1 - 2026-12-07
 
 - Let ordinary holders wait out a temporary acquisition inspection guard when releasing, while preserving fail-fast tokenless checks for execution metadata, bounded retries, native execution exclusion and token validation.
 - Add opt-in sustained `lease exec` duration budgeting: require a finite child timeout and TTL covering that timeout plus 75 seconds for initial probing/cleanup. Retain an OS execution guard through teardown, even across metadata expiry/clock changes, without blocking a prior holder's release while waiting.
