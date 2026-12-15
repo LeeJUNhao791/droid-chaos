@@ -146,4 +146,4 @@ For safety, `server.py` exposes **only** the read-only `droid_chaos_validate_sce
 
 ## Contributing & license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [docs/design/contract.md](docs/design/contract.md). Licensed under the [MIT License](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md), and [docs/design/contract.md](docs/design/contract.md). Licensed under the [MIT License](LICENSE).

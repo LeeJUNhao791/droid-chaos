@@ -144,4 +144,4 @@ python -B server.py
 
 ## 参与贡献与许可证
 
-详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CHANGELOG.md](CHANGELOG.md) 与 [docs/design/contract.md](docs/design/contract.md)。本项目基于 [MIT 许可证](LICENSE)开源。
+详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[CHANGELOG.md](CHANGELOG.md) 与 [docs/design/contract.md](docs/design/contract.md)。本项目基于 [MIT 许可证](LICENSE)开源。
