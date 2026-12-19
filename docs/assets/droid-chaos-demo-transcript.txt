@@ -1,0 +1,53 @@
+# droid-chaos — Actual Offline CLI Execution Transcript
+# Provenance: Executed locally with Python 3.12 stdlib against bundled synthetic fixtures.
+# Boundary: MOCK SIMULATION ONLY (is_real_device_evidence=false). Not a physical Android device recording.
+# Redactions: Host-specific paths replaced with <OUT_DIR>/./<LOCK_DIR>, PIDs with <PID>, timestamps normalized.
+
+
+=== 1/5 Validate Scenario v1 (no device, no writes) ===
+$ python -B -m droid_chaos validate examples/upgrade-and-airgap.json
+{"valid": true, "schema_version": 1, "scenario_id": "synthetic-upgrade-and-airgap-v1", "package_name": "io.github.leejunhao791.deliverydemo.upgrade", "step_count": 11, "actions": ["apk_upgrade", "apk_downgrade_expect_reject", "launch_activity", "airgap_enable", "assert_airgap", "trim_memory", "process_kill", "airgap_disable", "assert_airgap", "launch_activity", "logcat_wait"], "path": ".\\examples\\upgrade-and-airgap.json", "sha256": "59223be7635fbb2850659766e1d53acefb82c573fae836f2b88757ae2d9f2122"}
+[exit_code=0]
+
+=== 2/5 Offline mock run: PASS synthetic fixture ===
+$ python -B -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
+{"status": "passed", "exit_code": 0, "execution_mode": "mock_simulation", "is_real_device_evidence": false, "scenario_id": "synthetic-upgrade-and-airgap-v1", "steps_passed": 11, "steps_total": 11, "recovery_timing_ms": 1110.0, "report_json": "<OUT_DIR>\\reports-mock-pass-01\\report.json", "report_html": "<OUT_DIR>\\reports-mock-pass-01\\report.html"}
+[exit_code=0]
+
+=== 3/5 Offline mock run: FAIL airgap-leak fixture ===
+$ python -B -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-fail.json --out reports/mock-fail-01
+{"status": "failed", "exit_code": 1, "execution_mode": "mock_simulation", "is_real_device_evidence": false, "scenario_id": "synthetic-upgrade-and-airgap-v1", "steps_passed": 4, "steps_total": 11, "recovery_timing_ms": null, "report_json": "<OUT_DIR>\\reports-mock-fail-01\\report.json", "report_html": "<OUT_DIR>\\reports-mock-fail-01\\report.html"}
+[exit_code=1]
+
+=== 4/5 Safety guard: refuse overwriting existing --out ===
+$ python -B -m droid_chaos run examples/upgrade-and-airgap.json --mock-fixture examples/mock-device-pass.json --out reports/mock-pass-01
+[stderr]
+{"error": {"code": "E_OUTPUT_EXISTS", "message": "Output target already exists; choose a new directory: <OUT_DIR>\\reports-mock-pass-01", "location": "<OUT_DIR>\\reports-mock-pass-01"}}
+[exit_code=2]
+
+=== 5/5 Offline lease exec wrapper smoke test ===
+$ python -B -m droid_chaos lease exec --serial mock-pixel-8-api34 --mock-fixture examples/mock-device-pass.json --session-id wrapper-smoke --out reports/lease-smoke -- python -B -c "print('lease child ok')"
+lease child ok
+{"status": "passed", "session_id": "wrapper-smoke", "exit_code": 0, "serial": "mock-pixel-8-api34", "agent_id": "pid-<PID>", "command_returncode": 0, "command_timed_out": false, "crash_detected": false, "airgap_restored": null, "lease_released": true, "cleanup_ok": true, "lease_report_json": "<OUT_DIR>\\reports-lease-smoke\\lease-report.json", "lease_report_html": "<OUT_DIR>\\reports-lease-smoke\\lease-report.html"}
+[exit_code=0]
+
+# Excerpt from reports/mock-fail-01/report.json (first failed step):
+{
+  "step_id": "verify-airgap-isolated",
+  "action": "assert_airgap",
+  "status": "failed",
+  "airgap_state": {
+    "airplane_mode_raw": "1",
+    "airplane_mode_on": true,
+    "active_default_network": "101",
+    "connected_transports": [
+      "WIFI"
+    ],
+    "airgap_isolated": false,
+    "probe_ok": true
+  },
+  "details": {
+    "expected": "enabled",
+    "failure_reason": "airgap_leak_active_network"
+  }
+}

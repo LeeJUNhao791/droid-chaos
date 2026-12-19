@@ -10,6 +10,10 @@
 
 ![droid-chaos 流程概览：严格场景校验、真机 ADB 与离线模拟边界、11 步混沌与升级时间线、以及防覆盖报告输出](docs/assets/droid-chaos-demo.svg)
 
+![droid-chaos 15 秒离线命令行演示：覆盖场景校验、合成夹具 PASS/FAIL 模拟、防覆盖保护与租约封装冒烟检查](docs/assets/droid-chaos-demo.gif)
+
+*15 秒终端回放由内置合成夹具上的真实离线命令行执行结果渲染生成（`mock_simulation`，`is_real_device_evidence: false`；非真机录屏）。完整脱敏逐字记录见 [droid-chaos-demo-transcript.txt](docs/assets/droid-chaos-demo-transcript.txt)。*
+
 ## 快速开始
 
 核心命令行与单元测试**完全仅依赖 Python 3.11+ 标准库**，无需安装第三方包。真机执行模式需要在 `PATH` 中提供 Android `adb`（或通过 `--adb` 指定）。

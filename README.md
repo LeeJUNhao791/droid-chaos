@@ -10,6 +10,10 @@ Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-r
 
 ![droid-chaos pipeline: strict scenario validation, real ADB versus mock simulation boundary, 11-step chaos and upgrade timeline, and non-overwriting reports](docs/assets/droid-chaos-demo.svg)
 
+![15-second offline CLI walkthrough of droid-chaos running scenario validation, mock PASS/FAIL checks, overwrite guard, and lease exec smoke test on synthetic fixtures](docs/assets/droid-chaos-demo.gif)
+
+*15-second terminal replay rendered from actual offline CLI executions on bundled synthetic fixtures (`mock_simulation`, `is_real_device_evidence: false`; not a physical Android device recording). See the [verbatim sanitized transcript](docs/assets/droid-chaos-demo-transcript.txt).*
+
 ## Quick start
 
 Requires Python 3.11+ with **zero third-party dependencies** for the core CLI and test suite. Physical device runs require Android `adb` on `PATH` (or `--adb`).
