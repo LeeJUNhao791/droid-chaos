@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.0 - 2026-12-27
+
+- Promote `droid-chaos` (`__version__ = "0.4.0"`) from the `v0.1.0-preview.1`–`v0.4.0-preview.1` preview series to its first stable SemVer release, consolidating the stdlib-only Scenario v1 validator/runner, pure-Python binary AXML APK scaffold/inspector, optional read-only stdio MCP adapter (`server.py`), per-serial OS-locked device leases (`acquire`/`release`/`exec`), crash-safe airgap teardown, 16 KB/JNI crash tombstone capture, opt-in sustained duration budgeting, and shared `--session-id` propagation.
+- Add the 15-second offline CLI walkthrough GIF and verbatim sanitized transcript (`docs/assets/droid-chaos-demo.gif`, `docs/assets/droid-chaos-demo-transcript.txt`) executed on bundled synthetic fixtures (`mock_simulation`, `is_real_device_evidence: false`; not physical-device evidence).
+- Add repository security policy (`SECURITY.md`), community conduct guidelines (`CODE_OF_CONDUCT.md`, [#7](https://github.com/LeeJUNhao791/droid-chaos/pull/7)), update bilingual README release badges and links to the latest stable release, and align bilingual README documentation parity.
+
 ## v0.4.0-preview.1 - 2026-12-07
 
 - Let ordinary holders wait out a temporary acquisition inspection guard when releasing, while preserving fail-fast tokenless checks for execution metadata, bounded retries, native execution exclusion and token validation.

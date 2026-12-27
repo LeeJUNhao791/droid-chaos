@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.4.x` (source previews) | Yes |
+| `0.4.x` | Yes |
 | `< 0.4.0` | No |
 
 ## Scope Boundaries

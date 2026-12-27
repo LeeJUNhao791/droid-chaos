@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/droid-chaos?include_prereleases)](https://github.com/LeeJUNhao791/droid-chaos/releases)
+[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/droid-chaos)](https://github.com/LeeJUNhao791/droid-chaos/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-rejection, and logcat recovery verifier powered exclusively by Python 3.11+ standard library modules.
@@ -18,7 +18,7 @@ Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-r
 
 Requires Python 3.11+ with **zero third-party dependencies** for the core CLI and test suite. Physical device runs require Android `adb` on `PATH` (or `--adb`).
 
-Download the attached source ZIP and `SHA256SUMS` from a [release](https://github.com/LeeJUNhao791/droid-chaos/releases), verify its SHA-256, extract it, and open a terminal in the extracted `droid-chaos` directory (the one containing this README). Run the commands from that directory; no package installation is needed.
+Download the attached source ZIP and `SHA256SUMS` from the [latest release](https://github.com/LeeJUNhao791/droid-chaos/releases/latest), verify its SHA-256, extract it, and open a terminal in the extracted `droid-chaos` directory (the one containing this README). Run the commands from that directory; no package installation is needed.
 
 ```sh
 # 1. Scaffold a Scenario v1 JSON directly from a local APK (no aapt2 or device required)
@@ -150,4 +150,4 @@ For safety, `server.py` exposes **only** the read-only `droid_chaos_validate_sce
 
 ## Contributing & license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md), and [docs/design/contract.md](docs/design/contract.md). Licensed under the [MIT License](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md), and [docs/design/contract.md](docs/design/contract.md). Licensed under the [MIT License](LICENSE).

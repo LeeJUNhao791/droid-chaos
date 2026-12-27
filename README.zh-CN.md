@@ -3,7 +3,7 @@
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LeeJUNhao791/droid-chaos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/droid-chaos?include_prereleases)](https://github.com/LeeJUNhao791/droid-chaos/releases)
+[![Release](https://img.shields.io/github/v/release/LeeJUNhao791/droid-chaos)](https://github.com/LeeJUNhao791/droid-chaos/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 基于 Python 3.11+ 标准库构建的确定性 Android 混沌注入、断网隔离（Airgap）、APK 升级与降级拒绝校验、以及 Logcat 恢复时延验证工具。
@@ -18,7 +18,7 @@
 
 核心命令行与单元测试**完全仅依赖 Python 3.11+ 标准库**，无需安装第三方包。真机执行模式需要在 `PATH` 中提供 Android `adb`（或通过 `--adb` 指定）。
 
-从 [Release](https://github.com/LeeJUNhao791/droid-chaos/releases) 下载附带的源码 ZIP 和 `SHA256SUMS`，核对 SHA-256 后解压，在包含本 README 的 `droid-chaos` 目录打开终端。以下命令均在该目录执行，无需安装项目包。
+从[最新 Release](https://github.com/LeeJUNhao791/droid-chaos/releases/latest)下载附带的源码 ZIP 和 `SHA256SUMS`，核对 SHA-256 后解压，在包含本 README 的 `droid-chaos` 目录打开终端。以下命令均在该目录执行，无需安装项目包。
 
 ```sh
 # 1. 从本地 APK 自动生成合法的 Scenario v1 场景文件（纯标准库解析，无需 aapt2 或真机）
@@ -130,6 +130,8 @@ python -B -m droid_chaos lease exec --serial SERIAL --package com.example.edgeev
 
 ## 适用范围与证据诚实性
 
+与 SDK `aapt2` 的两份真实样本静态交叉比对及独立模拟边界，见[实际 APK 静态交叉验证与复现指南](docs/actual-apk-validation.md)。
+
 `droid-chaos` 通过 `execution_mode` 严格区分执行证据边界：
 
 - **`mock_simulation`（`MockAdbTransport`）：** 使用虚拟时钟（`timing_source="simulated_clock"`）针对合成夹具（`examples/mock-device-pass.json`、`examples/mock-device-fail.json`）离线运行。报告中 `"is_real_device_evidence"` 恒为 `false`，且 `report.html` 顶部会醒目展示 **`MOCK SIMULATION — NOT REAL DEVICE PROOF`** 横幅。**模拟运行绝不能作为真机表现证明。**
@@ -148,4 +150,4 @@ python -B server.py
 
 ## 参与贡献与许可证
 
-详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[CHANGELOG.md](CHANGELOG.md) 与 [docs/design/contract.md](docs/design/contract.md)。本项目基于 [MIT 许可证](LICENSE)开源。
+详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)、[SECURITY.md](SECURITY.md)、[CHANGELOG.md](CHANGELOG.md) 与 [docs/design/contract.md](docs/design/contract.md)。本项目基于 [MIT 许可证](LICENSE)开源。

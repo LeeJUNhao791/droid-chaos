@@ -1,6 +1,6 @@
 # droid-chaos v1 Design & Contract Specification
 
-Status: `v0.1.0-preview.1` baseline contract.
+Status: v1 contract (baseline from `v0.1.0-preview.1`, sustained lease exec stabilized in `v0.4.0`).
 
 ## 1. Core Guarantees & Evidence Honesty
 
@@ -101,7 +101,7 @@ Generated scenarios explicitly relaunch after force-stop, clearing logcat first 
 
 Generated scenarios enable `restore_airplane_mode`; restoration status and commands are recorded under `cleanup` and summarized in report limitations. It verifies only the global airplane flag, not connectivity restoration. Process state, data, installation changes, and individual radio settings are not restored. Terminated host processes or lost devices can prevent cleanup.
 
-## 9. Sustained lease exec (v0.4 candidate)
+## 9. Sustained lease exec (v0.4.0)
 
 `lease exec --duration-seconds N` opts into a finite `(0,3600]` duration declaration. It requires a finite positive `--cmd-timeout >= N` and `--ttl >= cmd-timeout + 75s`. All numeric entry points reject booleans, NaN and infinities. The reserve includes the initial airplane-state probe (up to 10s), crash capture (15s), restoration fallback commands (up to 45s) and release overhead. This is budgeting, not a guarantee of cleanup on an unavailable device. The wrapper bounds the direct child and does not manage arbitrary descendant processes.
 

@@ -11,5 +11,5 @@
 
 - [ ] Core `droid_chaos/` uses only Python 3.11+ standard library modules.
 - [ ] Mock simulation remains strictly distinguished from real ADB execution (`mock_simulation` vs `real_adb`).
-- [ ] Optional MCP server (`server.py`) remains strictly read-only (`droid_chaos_validate_scenario` only).
-- [ ] Updated [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md) if user-facing behavior changed.
+- [ ] Optional MCP server (`server.py`) remains strictly read-only (`droid_chaos_validate_scenario` and `droid_chaos_inspect_apk_manifest` only).
+- [ ] Updated `README.md` and `README.zh-CN.md` if user-facing behavior changed.
