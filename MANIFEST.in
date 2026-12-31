@@ -1,0 +1,3 @@
+include CHANGELOG.md
+include examples/*.json
+global-exclude __pycache__ *.py[cod]

@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "droid-chaos"
+version = "0.4.0"
+description = "Deterministic Android chaos-injection, airgap isolation, APK upgrade/downgrade-rejection, device lease, and logcat recovery verifier."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{name = "LeeJUNhao791"}]
+keywords = ["android", "adb", "chaos-testing", "airgap", "apk", "logcat", "testing", "ci"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+  "Topic :: Utilities",
+]
+dependencies = []
+
+[project.scripts]
+droid-chaos = "droid_chaos.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/LeeJUNhao791/droid-chaos"
+Repository = "https://github.com/LeeJUNhao791/droid-chaos"
+Issues = "https://github.com/LeeJUNhao791/droid-chaos/issues"
+
+[tool.setuptools.packages.find]
+include = ["droid_chaos*"]
